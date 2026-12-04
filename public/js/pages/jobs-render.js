@@ -61,7 +61,7 @@ function renderJobs() {
   const hasGroups = groupBy !== 'none'
 
   const html = Object.entries(grouped).map(([groupKey, jobs]) => {
-    const rows = jobs.map(j => j.itemType === 'sweep' ? renderSweepRow(j) : renderJobRow(j)).join('')
+    const rows = renderRows(jobs)
     if (!hasGroups) return `<div class="jobs-group">${rows}</div>`
 
     const isCollapsed = collapsedGroups.has(groupKey)
@@ -79,6 +79,21 @@ function renderJobs() {
   bindJobActions()
   bindGroupToggles()
   renderPagination()
+}
+
+function renderRow(j) {
+  return j.itemType === 'sweep' ? renderSweepRow(j) : renderJobRow(j)
+}
+
+function renderRows(jobs) {
+  const active = jobs.filter(j => j.status === 'pending' || j.status === 'running')
+  const rest   = jobs.filter(j => j.status !== 'pending' && j.status !== 'running')
+
+  const activeHtml = active.map(renderRow).join('')
+  const restHtml   = rest.map(renderRow).join('')
+  const spacer     = active.length && rest.length ? '<div class="jobs-spacer"></div>' : ''
+
+  return activeHtml + spacer + restHtml
 }
 
 function renderGroupHeader(key, isCollapsed, count) {
@@ -268,10 +283,11 @@ function bindJobActions() {
     badge.addEventListener('click',      e => { e.stopPropagation(); _showTooltip(e, msg, 'danger') })
   })
   document.querySelectorAll('.has-error-msg').forEach(badge => {
-    badge.addEventListener('mouseenter', e => _showTooltip(e, `<span>${badge.dataset.errorMsg}</span>`, 'danger'))
-    badge.addEventListener('mousemove',  e => _showTooltip(e, `<span>${badge.dataset.errorMsg}</span>`, 'danger'))
+    const msg = `<span class="tt-with-icon">${ICONS.shield}<span>${badge.dataset.errorMsg}</span></span>`
+    badge.addEventListener('mouseenter', e => _showTooltip(e, msg, 'danger'))
+    badge.addEventListener('mousemove',  e => _showTooltip(e, msg, 'danger'))
     badge.addEventListener('mouseleave', () => _hideTooltip())
-    badge.addEventListener('click',      e => { e.stopPropagation(); _showTooltip(e, `<span>${badge.dataset.errorMsg}</span>`, 'danger') })
+    badge.addEventListener('click',      e => { e.stopPropagation(); _showTooltip(e, msg, 'danger') })
   })
   document.querySelectorAll('.has-duration').forEach(badge => {
     const msg = `<span class="tt-with-icon">${ICONS.clock}<span>${badge.dataset.duration}</span></span>`

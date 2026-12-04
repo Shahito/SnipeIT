@@ -66,6 +66,7 @@ function renderStrategyCard(s) {
       <div class="strategy-card-header">
         <div class="strategy-card-sup">
           <button class="btn btn-danger btn-sm delete-btn" data-id="${s.id}">${ICONS.cross}</button>
+          ${renderCardMenu(s, lastJob, isSweep)}
           <span class="status-group">
             ${statusHtml}
             ${lastJob && badgeCss !== 'error' ? `<div class="sep"></div>` : ''}
@@ -113,6 +114,35 @@ function renderStrategyCard(s) {
     })()}
       </div>
     </div>`
+}
+
+function renderCardMenu(s, lastJob, isSweep) {
+  const isDone = lastJob?.status === 'done'
+  const isBusy = lastJob?.status === 'pending' || lastJob?.status === 'running'
+  const resultsLabel = isSweep ? t('strategies.btn.sweep_results') : t('strategies.btn.results')
+  const resultsHref = isSweep ? `/sweep-results.html?id=${lastJob?.sweepGroup?.id}` : `/results.html?jobId=${lastJob?.id}`
+
+  const results = isDone
+    ? `<a class="custom-select-option" role="menuitem" href="${resultsHref}">${ICONS.chart}<span>${resultsLabel}</span></a>`
+    : isBusy
+      ? `<span class="custom-select-option is-disabled" role="menuitem" aria-disabled="true">${ICONS.chart}<span>${resultsLabel}</span></span>`
+      : ''
+  const launch = isBusy
+    ? ''
+    : `<button type="button" class="custom-select-option launch-btn" role="menuitem" data-id="${s.id}">${isDone ? ICONS.replay : ICONS.play}<span>${isDone ? t('strategies.btn.relaunch') : t('strategies.btn.launch')}</span></button>`
+
+  return `
+          <div class="custom-select card-menu">
+            <button type="button" class="custom-select-trigger" aria-haspopup="menu" aria-expanded="false" aria-label="${t('strategies.btn.actions')}">${ICONS.ellipsis}</button>
+            <div class="custom-select-menu hidden" role="menu">
+              ${results}
+              ${launch}
+              <a class="custom-select-option" role="menuitem" href="/strategy-editor.html?id=${s.id}">${ICONS.pencil}<span>${t('strategies.btn.edit')}</span></a>
+              <button type="button" class="custom-select-option clone-btn" role="menuitem" data-id="${s.id}">${ICONS.copy}<span>${t('strategies.btn.clone')}</span></button>
+              <div class="custom-select-sep" role="separator"></div>
+              <button type="button" class="custom-select-option custom-select-option--danger menu-delete" role="menuitem" data-id="${s.id}">${ICONS.cross}<span>${t('strategies.btn.delete')}</span></button>
+            </div>
+          </div>`
 }
 
 function bindTooltips() {

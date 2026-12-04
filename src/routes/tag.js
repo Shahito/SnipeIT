@@ -1,6 +1,9 @@
 const express = require('express')
-const router  = express.Router()
-const auth    = require('../middleware/auth')
+const router = express.Router()
+const validateIdParam = require('../middleware/validateIdParam')
+router.param('id', validateIdParam)
+router.param('jobId', validateIdParam)
+const auth = require('../middleware/auth')
 const { listController, createController, updateController, deleteController, setJobTagsController } = require('../controllers/tagController')
 
 /**

@@ -16,7 +16,15 @@ bus.setMaxListeners(1000) // hard ceiling, avoid unbounded memory growth
 const userChannels = new Map() // userId -> [{ handler }]
 
 function emitToUser(userId, event, payload) {
-  bus.emit(`user:${userId}`, { event, payload })
+  const message = { event, payload }
+  // One failing handler (closed tab) must not stop the others, nor reach the caller
+  for (const handler of bus.listeners(`user:${userId}`)) {
+    try {
+      handler(message)
+    } catch (e) {
+      console.error('[eventBus] handler failed:', e.message)
+    }
+  }
 }
 
 // handler(({ event, payload }) => void) - returns an unsubscribe function

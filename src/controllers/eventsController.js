@@ -38,6 +38,8 @@ function streamController(req, res) {
   }, HEARTBEAT_MS)
 
   res.on('close', cleanup)
+  // A write error on a dead connection must not crash the process
+  res.on('error', cleanup)
 }
 
 module.exports = { streamController }

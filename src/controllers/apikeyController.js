@@ -2,7 +2,7 @@ const { createApiKey, listApiKeys, deleteApiKey } = require('../services/apikeyS
 const { getLatestWorkerRelease } = require('../services/workerReleaseService')
 const { compareVersions } = require('../utils/version')
 
-const KNOWN_CODES = new Set(['NAME_REQUIRED', 'API_KEY_NOT_FOUND', 'MISSING_FIELDS', 'API_KEY_LIMIT_REACHED'])
+const KNOWN_CODES = new Set(['NAME_REQUIRED', 'NAME_TOO_LONG', 'API_KEY_NOT_FOUND', 'MISSING_FIELDS', 'API_KEY_LIMIT_REACHED'])
 
 function errorCode(e, fallback = 'UNKNOWN') {
   return KNOWN_CODES.has(e.message) ? e.message : fallback

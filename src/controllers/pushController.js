@@ -1,4 +1,4 @@
-const { getVapidPublicKey, subscribePush } = require('../services/pushService')
+const { getVapidPublicKey, subscribePush, unsubscribePush } = require('../services/pushService')
 
 const KNOWN_CODES = new Set([
   'MISSING_FIELDS',
@@ -33,7 +33,18 @@ async function subscribeController(req, res) {
   }
 }
 
+async function unsubscribeController(req, res) {
+  try {
+    await unsubscribePush(req.user.id, req.body && req.body.endpoint)
+    res.json({ success: true })
+  } catch (e) {
+    const code = errorCode(e)
+    res.status(code === 'UNAUTHORIZED' ? 401 : 400).json({ error: code })
+  }
+}
+
 module.exports = {
   getVapidPublicKeyController,
   subscribeController,
+  unsubscribeController,
 }

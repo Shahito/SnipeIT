@@ -13,28 +13,38 @@ function button(label, url) {
     <table role="presentation" cellpadding="0" cellspacing="0" style="margin:28px auto 8px;">
       <tr>
         <td align="center" bgcolor="${COLORS.primary}" style="border-radius:8px;">
-          <a href="${url}" target="_blank"
+          <a href="${escapeHtml(url)}" target="_blank"
              style="display:inline-block;padding:12px 28px;font-size:15px;font-weight:600;
                     color:#ffffff;text-decoration:none;font-family:Arial,Helvetica,sans-serif;">
-            ${label}
+            ${escapeHtml(label)}
           </a>
         </td>
       </tr>
     </table>`
 }
 
+// bodyHtml and footerNote are trusted HTML written in code, everything else is escaped
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 function renderEmail({ preheader = '', title, bodyHtml, cta = null, footerNote = '' }, appUrl, lang = 'en') {
-  const logoUrl = `${appUrl}/images/icons/192.png`
+  const logoUrl = escapeHtml(`${appUrl}/images/icons/192.png`)
 
   return `<!DOCTYPE html>
-<html lang="${lang}">
+<html lang="${escapeHtml(lang)}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${title}</title>
+  <title>${escapeHtml(title)}</title>
 </head>
 <body style="margin:0;padding:0;background-color:${COLORS.bg};">
-  <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${preheader}</div>
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(preheader)}</div>
 
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:${COLORS.bg};padding:40px 16px;">
     <tr>
@@ -56,7 +66,7 @@ function renderEmail({ preheader = '', title, bodyHtml, cta = null, footerNote =
           <tr>
             <td style="padding:8px 32px 4px;">
               <h1 style="margin:16px 0 0;font-size:19px;font-weight:600;color:${COLORS.text};text-align:center;">
-                ${title}
+                ${escapeHtml(title)}
               </h1>
             </td>
           </tr>

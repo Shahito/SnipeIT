@@ -90,6 +90,27 @@ document.addEventListener('header:ready', async (e) => {
   }
 });
 
+// Called before logout: drop this device's subscription on the server, so the next person
+// using this browser does not receive the previous user's notifications
+window.pushUnsubscribeForLogout = async function () {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    const registration = await navigator.serviceWorker.ready;
+    const existing = await registration.pushManager.getSubscription();
+    if (!existing) return;
+    await fetch('/api/push/unsubscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: existing.endpoint }),
+    });
+    // Without this, logging back in within 24h would skip the resubscribe
+    localStorage.removeItem('pushSyncedKey');
+    localStorage.removeItem('pushSyncedAt');
+  } catch (error) {
+    console.error('Push unsubscribe on logout failed:', error);
+  }
+};
+
 document.addEventListener('click', function triggerPush() {
   if (Notification.permission === 'default') {
     enablePushNotifications();

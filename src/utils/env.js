@@ -4,4 +4,10 @@ const isProd = !process.env.NODE_ENV ||
 
 const allowEmailAliases = process.env.ALLOW_EMAIL_ALIASES !== 'false'
 
+// Email links are built from this URL: a missing value would ship dead links
+if (isProd && !process.env.APP_URL) {
+  console.error('[FATAL] APP_URL is not set in .env - server will not start.')
+  process.exit(1)
+}
+
 module.exports = { isProd, allowEmailAliases }

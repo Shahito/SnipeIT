@@ -330,12 +330,25 @@ def _exposure_pct(trades: list, equity_dates: list) -> float:
     if not sell_trades or not n_ec:
         return 0.0
 
+    # Trade dates carry a UTC offset; drop it (not shift it) before
+    # building the array - numpy's datetime64 has no timezone concept, so
+    # keeping it would just raise a UserWarning on every call for no
+    # benefit, since every timestamp handled here (trades, equity_dates)
+    # is UTC throughout.
     buy_arr = np.array(
-        [pd.Timestamp(t["date"]) for t in trades if t["side"] == "buy"],
+        [
+            pd.Timestamp(t["date"]).tz_localize(None)
+            for t in trades
+            if t["side"] == "buy"
+        ],
         dtype="datetime64[ns]",
     )
     sell_arr = np.array(
-        [pd.Timestamp(t["date"]) for t in trades if t["side"] == "sell"],
+        [
+            pd.Timestamp(t["date"]).tz_localize(None)
+            for t in trades
+            if t["side"] == "sell"
+        ],
         dtype="datetime64[ns]",
     )
     ec_ts = pd.DatetimeIndex(equity_dates).to_numpy(dtype="datetime64[ns]")
@@ -347,7 +360,11 @@ def _exposure_pct(trades: list, equity_dates: list) -> float:
 
 
 # Trade list (paginated-ready, columnar)
-def _pack_trades(sell_trades: list, max_bytes: int = 90_000) -> dict:
+# Total result budget, must stay far below the API body limit (512 kB, JSON sent uncompacted)
+RESULT_MAX_BYTES = 200_000
+
+
+def _pack_trades(sell_trades: list, max_bytes: int = RESULT_MAX_BYTES) -> dict:
     """
     Columnar encoding of all sell trades.
     Cols: [entryDateOffset, exitDateOffset, entryPrice, exitPrice, qty, reasonCode, resolutionCode]
@@ -569,9 +586,13 @@ def build_result(
     )
     log.debug(f"Results size (no trades) (B): {result_size}")
 
-    result["trades"] = _pack_trades(sell_trades, max_bytes=90_000 - result_size)
+    result["trades"] = _pack_trades(
+        sell_trades, max_bytes=RESULT_MAX_BYTES - result_size
+    )
 
     trades_size = len(json.dumps(result["trades"], separators=(",", ":"), default=str))
-    log.debug(f"Results trades size (B): {trades_size}/{90_000-result_size}")
+    log.debug(
+        f"Results trades size (B): {trades_size}/{RESULT_MAX_BYTES - result_size}"
+    )
 
     return result

@@ -14,7 +14,9 @@ async function resendWebhookController(req, res) {
   try {
     await handleResendEvent(event)
   } catch (e) {
+    // 5xx makes Svix retry later. Handlers are idempotent, so a retry is safe
     console.error('[resendWebhookController] Failed to process event:', e.message)
+    return res.status(500).json({ error: 'PROCESSING_FAILED' })
   }
 
   res.status(200).json({ received: true })

@@ -36,6 +36,26 @@ function throwCooldownError(user) {
   throw err
 }
 
+// Atomically start the cooldown: only one concurrent request can win it
+async function claimCooldown(userId) {
+  const claimed = await prisma.user.updateMany({
+    where: {
+      id: userId,
+      OR: [
+        { lastVerificationEmailAt: null },
+        { lastVerificationEmailAt: { lt: new Date(Date.now() - VERIFICATION_RESEND_COOLDOWN_MS) } },
+      ],
+    },
+    data: { lastVerificationEmailAt: new Date() },
+  })
+  return claimed.count === 1
+}
+
+// Give the slot back when the email could not be sent, so the user can retry right away
+async function releaseCooldown(userId, previousSend) {
+  await prisma.user.update({ where: { id: userId }, data: { lastVerificationEmailAt: previousSend } })
+}
+
 function normalizeEmail(email) {
   return email.trim().toLowerCase()
 }
@@ -219,6 +239,9 @@ async function resendVerificationEmail(username, lang = 'en') {
   // shouldn't be able to tell "unknown account" apart from "known account,
   // already resent recently" by comparing response codes/timing.
   if (verificationCooldownActive(user)) return true
+  // Atomic claim: two concurrent requests cannot both send
+  const previousSend = user.lastVerificationEmailAt
+  if (!(await claimCooldown(user.id))) return true
 
   const verificationToken = generateVerificationToken()
   await prisma.user.update({
@@ -226,7 +249,6 @@ async function resendVerificationEmail(username, lang = 'en') {
     data: {
       emailVerificationToken: verificationToken,
       emailVerificationExpires: new Date(Date.now() + VERIFICATION_TTL_MS),
-      lastVerificationEmailAt: new Date(),
       // Don't optimistically clear emailDeliveryFailed here: Resend puts
       // hard-bounced addresses on a suppression list, so a resend to the
       // SAME bad address is silently dropped and never produces a fresh
@@ -235,7 +257,12 @@ async function resendVerificationEmail(username, lang = 'en') {
       // (see webhookService.js), i.e. real evidence it now works.
     },
   })
-  await sendVerificationEmail(user.email, verificationToken, lang)
+  try {
+    await sendVerificationEmail(user.email, verificationToken, lang)
+  } catch (e) {
+    await releaseCooldown(user.id, previousSend)
+    throw e
+  }
   return true
 }
 
@@ -289,6 +316,7 @@ async function changeEmail(userId, currentPassword, newEmail) {
     await sendVerificationEmail(normalizedEmail, verificationToken)
   } catch (e) {
     console.error('[authService] Failed to send change-email confirmation:', e.message)
+    await releaseCooldown(user.id, user.lastVerificationEmailAt)
   }
 
   return true
@@ -345,6 +373,7 @@ async function correctPendingEmail(registrationEditToken, newEmail) {
     await sendVerificationEmail(normalizedEmail, verificationToken)
   } catch (e) {
     console.error('[authService] Failed to send corrected verification email:', e.message)
+    await releaseCooldown(user.id, user.lastVerificationEmailAt)
   }
 
   return { email: updated.email, registrationEditToken: updated.registrationEditToken }

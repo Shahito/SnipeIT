@@ -1,5 +1,8 @@
 const express = require('express')
 const router = express.Router()
+const validateIdParam = require('../middleware/validateIdParam')
+router.param('id', validateIdParam)
+router.param('jobId', validateIdParam)
 const authRequired = require('../middleware/auth')
 const { listController, getController, cancelController } = require('../controllers/jobController')
 const { getCandlesController } = require('../controllers/candleController')

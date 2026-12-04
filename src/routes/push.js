@@ -4,6 +4,7 @@ const authRequired = require('../middleware/auth')
 const {
   getVapidPublicKeyController,
   subscribeController,
+  unsubscribeController,
 } = { ...require('../controllers/pushController') }
 
 const { isPushConfigured } = require('../services/pushService')
@@ -54,5 +55,6 @@ router.get('/vapid-public-key', getVapidPublicKeyController)
  *         description: Not authenticated
  */
 router.post('/subscribe', authRequired, subscribeController)
+router.post('/unsubscribe', authRequired, unsubscribeController)
 
 module.exports = router

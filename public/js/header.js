@@ -104,12 +104,18 @@ document.addEventListener('i18n:ready', async () => {
       document.addEventListener('click', () => menu.classList.add('hidden'))
 
       document.getElementById('logoutBtn').addEventListener('click', async () => {
-        try { await api('/auth/logout', { method: 'POST' }) } finally {
+        try {
+          if (typeof window.pushUnsubscribeForLogout === 'function') await window.pushUnsubscribeForLogout()
+          await api('/auth/logout', { method: 'POST' })
+        } finally {
           window.location.href = '/index.html'
         }
       })
       document.getElementById('logoutAllBtn').addEventListener('click', async () => {
-        try { await api('/auth/logout-all', { method: 'POST' }) } finally {
+        try {
+          if (typeof window.pushUnsubscribeForLogout === 'function') await window.pushUnsubscribeForLogout()
+          await api('/auth/logout-all', { method: 'POST' })
+        } finally {
           window.location.href = '/index.html'
         }
       })
@@ -121,19 +127,24 @@ document.addEventListener('i18n:ready', async () => {
     </a>
   `).join('')
 
-  // Menu mobile (overlay)
+  // Menu mobile (overlay a11y)
   const mobileNavHTML = `
-    <div class="mobile-nav-overlay" id="mobileNav">
-      <div class="user-badge">${ICONS.user}<strong id="mobileHeaderUsername"></strong></div>
-      <button class="btn btn-ghost btn-sm color-scheme-btn" id="colorSchemeBtnMobile">
-        <span class="color-scheme-dots">
-          <span class="color-scheme-dot" style="background: var(--success)"></span>
-          <span class="color-scheme-dot" style="background: var(--danger)"></span>
-        </span>
-        ${t('colorScheme.colors_btn')}
-      </button>
-      <button class="btn btn-ghost btn-sm lang-btn" id="mobileLangBtn">${t('header.lang')}</button>
-      <button class="btn btn-ghost btn-sm" id="mobileLogoutMenuBtn">${t('header.logout_menu')}</button>
+    <div class="mobile-nav-overlay modal-overlay hidden" id="mobileNav">
+      <div class="modal mobile-nav-panel">
+        <div class="modal-header">
+          <div class="user-badge">${ICONS.user}<strong id="mobileHeaderUsername"></strong></div>
+          <button class="modal-close" id="mobileNavClose">${ICONS.cross}</button>
+        </div>
+        <button class="btn btn-ghost btn-sm color-scheme-btn" id="colorSchemeBtnMobile">
+          <span class="color-scheme-dots">
+            <span class="color-scheme-dot" style="background: var(--success)"></span>
+            <span class="color-scheme-dot" style="background: var(--danger)"></span>
+          </span>
+          ${t('colorScheme.colors_btn')}
+        </button>
+        <button class="btn btn-ghost btn-sm lang-btn" id="mobileLangBtn">${t('header.lang')}</button>
+        <button class="btn btn-ghost btn-sm" id="mobileLogoutMenuBtn">${t('header.logout_menu')}</button>
+      </div>
     </div>
   `
 
@@ -230,26 +241,31 @@ document.addEventListener('i18n:ready', async () => {
   if (logout) mountLogoutDropdown(logout)
   if (logoutMobile) mountLogoutDropdown(logoutMobile)
 
-  // Hamburger toggle
+  // Hamburger toggle (overlay a11y)
   const hamburger = document.getElementById('hamburgerBtn')
   const mobileNav = document.getElementById('mobileNav')
 
+  function closeMobileNav() {
+    closeModal('mobileNav')
+    hamburger.setAttribute('aria-expanded', 'false')
+  }
+
   hamburger.addEventListener('click', (e) => {
     e.stopPropagation()
-    const isOpen = mobileNav.classList.toggle('open')
-    hamburger.setAttribute('aria-expanded', isOpen)
-  })
-
-  // Fermer en cliquant ailleurs
-  document.addEventListener('click', (e) => {
-    if (!mobileNav.contains(e.target) && e.target !== hamburger) {
-      mobileNav.classList.remove('open')
+    if (mobileNav.classList.contains('open')) {
+      closeMobileNav()
+    } else {
+      openModal('mobileNav', 'mobileNavClose')
+      hamburger.setAttribute('aria-expanded', 'true')
     }
   })
 
+  document.getElementById('mobileNavClose').addEventListener('click', closeMobileNav)
+  bindModalKeys('mobileNav', { onCancel: closeMobileNav })
+
   // Close on navigation
   mobileNav.querySelectorAll('.nav-link').forEach(link => {
-    link.addEventListener('click', () => mobileNav.classList.remove('open'))
+    link.addEventListener('click', closeMobileNav)
   })
 
   // Desktop lang switch

@@ -224,7 +224,14 @@ async function submitResult(jobId, apiKeyId, userId, payload) {
       ],
     },
   })
-  if (!job) throw new Error('JOB_NOT_FOUND')
+  if (!job) {
+    // Retry of a result already stored (response lost): answer with the existing job, write nothing
+    const finished = await prisma.backtestJob.findFirst({
+      where: { id: jobId, apiKeyId, status: 'done', strategy: { userId } },
+    })
+    if (finished) return finished
+    throw new Error('JOB_NOT_FOUND')
+  }
 
   // A malformed result is deterministic: fail the job now instead of looping on resets
   const invalidReason = validateResultPayload(payload)

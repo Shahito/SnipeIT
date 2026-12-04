@@ -1,5 +1,6 @@
 function bindCardActions() {
   bindTooltips()
+  document.querySelectorAll('.card-menu').forEach(menu => initCustomSelect(menu, { actionMenu: true }))
 
   document.querySelectorAll('.launch-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
@@ -30,7 +31,7 @@ function bindCardActions() {
       } catch (e) { toast(t('error.' + e.code), 'error'); btn.disabled = false }
     })
   })
-  document.querySelectorAll('.delete-btn').forEach(btn => {
+  document.querySelectorAll('.delete-btn, .menu-delete').forEach(btn => {
     btn.addEventListener('click', async () => {
       const id = parseInt(btn.dataset.id)
       btn.disabled = true

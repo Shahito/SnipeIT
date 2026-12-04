@@ -79,6 +79,27 @@ const verifyEmailLimiter = rateLimit({
   legacyHeaders: false,
 })
 
+// Routes that call Binance (candles, coin lists): protects the server IP from a ban
+const heavyReadLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1m
+  max: 30, // 30 requests/IP
+  message: { error: 'TOO_MANY_REQUESTS' },
+  standardHeaders: true,
+  legacyHeaders: false,
+})
+
+// General brake on writes (create, edit, delete, clone, cancel)
+const generalWriteLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1m
+  max: 120, // 120 requests/IP
+  message: { error: 'TOO_MANY_REQUESTS' },
+  standardHeaders: true,
+  legacyHeaders: false,
+})
+
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+const limitWrites = (req, res, next) => (WRITE_METHODS.has(req.method) ? generalWriteLimiter(req, res, next) : next())
+
 if (isProd) {
   app.use('/api/auth/login', authLimiter)
   app.use('/api/auth/register', authLimiter)
@@ -92,6 +113,10 @@ if (isProd) {
   // Looser limit on write-heavy routes
   app.post('/api/strategies', writeLimiter)
   app.post('/api/strategies/:id/sweep', writeLimiter)
+
+  app.get('/api/jobs/:id/candles', heavyReadLimiter)
+  app.use('/api/coins', heavyReadLimiter)
+  app.use(['/api/strategies', '/api/jobs', '/api/tags', '/api/push', '/api/apikeys'], limitWrites)
 }
 
 app.use('/api/auth', authRoutes)
@@ -111,6 +136,18 @@ if (!isProd) {
 }
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok' }))
+
+// Unknown API routes answer in JSON like everything else
+app.use('/api', (_req, res) => res.status(404).json({ error: 'NOT_FOUND' }))
+
+// Last resort for errors no controller caught: JSON only, never a stack trace
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err)
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'INVALID_JSON' })
+  if (err.type === 'entity.too.large') return res.status(413).json({ error: 'PAYLOAD_TOO_LARGE' })
+  console.error('[SnipeIT] Unhandled error:', err)
+  res.status(500).json({ error: 'INTERNAL_ERROR' })
+})
 
 const { timeoutStaleJobs } = require('./src/services/jobService')
 // Skip a tick when the previous run of the same task is still going

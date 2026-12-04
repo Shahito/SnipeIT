@@ -62,6 +62,9 @@ async function listDeletedStrategies(userId) {
 
 const VALID_TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w']
 
+// Each rule costs an indicator computation in the worker
+const MAX_RULES_PER_STRATEGY = 50
+
 function validateConditions(conditions) {
   if (!conditions || typeof conditions !== 'object') throw new Error('CONDITIONS_INVALID')
   if (!Array.isArray(conditions.entry)) throw new Error('CONDITIONS_INVALID')
@@ -145,6 +148,11 @@ function validateConditions(conditions) {
       // Direct rule (flat retro-compat format)
       validateRule(group)
     }
+  }
+
+  const countRules = (list) => list.reduce((n, g) => n + (Array.isArray(g) ? g.length : 1), 0)
+  if (countRules(conditions.entry) + countRules(conditions.exit) > MAX_RULES_PER_STRATEGY) {
+    throw new Error('CONDITIONS_INVALID')
   }
 
   conditions.entry.forEach(validateGroup)

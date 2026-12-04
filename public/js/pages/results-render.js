@@ -7,6 +7,26 @@ const METRIC_TARGET_CARD = {
   'results.metric.max_mfe': 'mfeDistributionCard',
 }
 
+INFO_TIP_RICH.sharpe = {
+  chart: {
+    type: 'line',
+    data: [-0.4, -0.7, -0.9, -1.6, -1.9, -1.7, 0.4, 0.7, 0.9, 1.6, 1.9, 1.7, 2.1, 1.1, 1.3, 1.2],
+    color: '--success',
+    fill: false,
+    zones: [
+      { from: 1, to: 2, color: '--danger-dim' },
+      { from: 0, to: 1, color: '--success-dim' },
+    ],
+    hLines: [
+      { value: 1, color: '--text-muted', label: 'lower' },
+      { value: 2, color: '--text-muted', label: 'upper' },
+    ],
+  },
+  sources: [
+    { label: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Sharpe_ratio' },
+  ],
+}
+
 initMetricCardInteractivity('metricsGrid', METRIC_TARGET_CARD)
 
 function renderMetrics(r) {
@@ -19,7 +39,7 @@ function renderMetrics(r) {
     { key: 'results.metric.trades', value: r.totalTrades, fmt: v => v, cls: () => 'neutral' },
     { key: 'results.metric.winrate', value: hasTrades ? r.winRate : null, fmt: v => `${v.toFixed(1)}%`, cls: v => v >= 50 ? 'positive' : 'negative' },
     { key: 'results.metric.maxdd', value: hasTrades ? r.maxDrawdown : null, fmt: v => `-${v.toFixed(2)}%`, cls: () => 'negative' },
-    { key: 'results.metric.sharpe', info: 'info.metric.sharpe', value: r.sharpeRatio, fmt: v => v.toFixed(2), cls: v => v >= 1.5 ? 'positive' : v >= 0 ? 'neutral' : 'negative' },
+    { key: 'results.metric.sharpe', info: 'info.metric.sharpe', rich: 'sharpe', value: r.sharpeRatio, fmt: v => v.toFixed(2), cls: v => v >= 1.5 ? 'positive' : v >= 0 ? 'neutral' : 'negative' },
     { key: 'results.metric.psr', info: 'info.metric.psr', value: r.psr, fmt: v => `${(v * 100).toFixed(0)}%`, cls: v => v >= 0.95 ? 'positive' : v >= 0.5 ? 'neutral' : 'negative' },
     { key: 'results.metric.profit_factor', value: r.profitFactor, fmt: v => v.toFixed(2), cls: v => v >= 1.75 ? 'positive' : v >= 1 ? 'neutral' : 'negative' },
     { key: 'results.metric.exposure', value: r.exposurePct, fmt: v => `${v.toFixed(1)}%`, cls: () => 'neutral' },
@@ -32,7 +52,7 @@ function renderMetrics(r) {
     const cls = m.value != null ? m.cls(m.value) : 'neutral'
     const { cls: interCls, attrs } = metricCardInteractiveAttrs(m.key, METRIC_TARGET_CARD, false)
     return `<div class="metric-card${interCls}" ${attrs}>
-      <div class="metric-label">${t(m.key)}${m.unit ? ` (${m.unit})` : ''}${m.info ? `<span class="info-tip" data-info="${m.info}"></span>` : ''}</div>
+      <div class="metric-label">${t(m.key)}${m.unit ? ` (${m.unit})` : ''}${m.info ? `<span class="info-tip" data-info="${m.info}"${m.rich ? ` data-info-rich="${m.rich}"` : ''}></span>` : ''}</div>
       <div class="metric-value ${cls}">${formatted}</div>
     </div>`
   }).join('')

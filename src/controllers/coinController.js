@@ -16,7 +16,10 @@ async function listController(req, res) {
 async function validatePairsController(req, res) {
   try {
     const { pairs } = req.body
-    if (!Array.isArray(pairs)) return res.status(400).json({ error: 'PAIRS_INVALID' })
+    // Lists are small in practice: refuse oversized or non-string entries up front
+    if (!Array.isArray(pairs) || pairs.length > 500 || !pairs.every(p => typeof p === 'string')) {
+      return res.status(400).json({ error: 'PAIRS_INVALID' })
+    }
     const valid = await filterValidPairs(pairs)
     res.json({ valid, invalid: pairs.filter(p => !valid.includes(p)) })
   } catch (e) {

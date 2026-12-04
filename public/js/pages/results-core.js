@@ -94,10 +94,8 @@ async function loadJob() {
     equityChart.render(r)
     exitReasonsChart.render(r)
     pnlDistributionChart.render(r)
-    maeDistributionChart.render(r)
-    maeScatterChart.render(r)
-    mfeDistributionChart.render(r)
-    mfeScatterChart.render(r)
+    renderMaeCharts(r)
+    renderMfeCharts(r)
     monthlyChart.render(r)
     renderTrades(r, r.trades || [], r.totalTrades || 0)
     

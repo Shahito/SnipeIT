@@ -1247,21 +1247,13 @@ select.field-invalid {
     gap: var(--space-3);
 }
 
-.mobile-nav-overlay {
-    display: none;
-    position: fixed;
-    inset: var(--header-h) 0 0 0;
-    background: var(--surface);
-    border-top: 1px solid var(--border);
-    z-index: var(--z-nav);
-    flex-direction: column;
-    padding: var(--space-5) var(--space-5) calc(var(--tabbar-h) + var(--space-5));
-    gap: var(--space-3);
-    overflow-y: auto;
-}
-
-.mobile-nav-overlay.open {
+.mobile-nav-panel {
     display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-5) var(--space-5) calc(var(--tabbar-h) + var(--space-5));
+    max-height: 80vh;
+    overflow-y: auto;
 }
 
 .mobile-nav-overlay .nav-link {
@@ -1505,7 +1497,7 @@ select.field-invalid {
     color: var(--text);
     border: 1px solid var(--success);
     border-radius: var(--radius);
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-2) var(--space-3);
     font-size: var(--fs-base);
     font-weight: 700;
     line-height: 1.7;
@@ -1595,7 +1587,7 @@ select.field-invalid {
     max-width: min(var(--len-7), calc(100vw - var(--space-5)));
     padding: var(--space-3) var(--space-4);
     
-    background: color-mix(in srgb, var(--surface2) 70%, transparent);
+    background: color-mix(in srgb, var(--surface2) 90%, transparent);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
 
@@ -1644,6 +1636,69 @@ select.field-invalid {
     top: -6px;
     border-bottom-color: transparent;
     border-right-color: transparent;
+}
+
+.info-tip-popup.is-rich {
+    max-width: min(var(--len-6), calc(100vw - var(--space-5)));
+    max-width: none;
+    pointer-events: auto;
+}
+
+.info-tip-body {
+    margin-bottom: var(--space-2);
+}
+
+.info-tip-img {
+    display: block;
+    width: 100%;
+    max-width: var(--len-5);
+    max-height: var(--len-3);
+    object-fit: contain;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    margin: var(--space-2) 0;
+}
+
+.info-tip-chart {
+    display: block;
+    width: 100%;
+    height: var(--len-2);
+    margin: var(--space-2) 0;
+}
+
+.info-tip-sources {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border);
+}
+
+.info-tip-source {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px var(--space-2);
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    text-decoration: none;
+    transition: color .15s, border-color .15s;
+}
+
+.info-tip-source:hover {
+    color: var(--primary);
+    border-color: var(--primary-dim-strong);
+}
+
+.info-tip-source svg {
+    width: var(--size-4);
+    height: var(--size-4);
+    flex-shrink: 0;
 }
 
 @keyframes pulse {
@@ -2720,7 +2775,7 @@ select.field-invalid {
 
 .tag {
     padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     font-size: var(--fs-base);
     font-size: var(--fs-sm);
     font-weight: 600;
@@ -2840,11 +2895,23 @@ tbody td {
 }
 
 .pagination-bar {
+    position: sticky;
+    bottom: var(--space-3);
     display: flex;
     align-items: center;
     justify-content: center;
+    width: fit-content;
+    background: color-mix(
+        in srgb, 
+        var(--bg) 90%,
+        transparent
+    );
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
     gap: var(--space-4);
-    padding: var(--space-5) 0;
+    padding: var(--space-2) var(--space-3);
+    margin: var(--space-5) auto 0 auto;
+    box-shadow: var(--shadow);
 }
 
 .pagination-bar #prevPageBtn,
@@ -3012,6 +3079,17 @@ tbody td {
     gap: 2px;
     max-height: var(--len-6);
     overflow-y: auto;
+    opacity: 0;
+    transform: scale(.96) translateY(-6px);
+    transform-origin: top left;
+    pointer-events: none;
+    transition: opacity .15s ease, transform .15s cubic-bezier(.2, .8, .2, 1);
+}
+
+.custom-select.open .custom-select-menu {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    pointer-events: auto;
 }
 
 .custom-select-menu.hidden {
@@ -3037,6 +3115,75 @@ tbody td {
 .custom-select-option.active {
     background: var(--primary-dim);
     color: var(--primary);
+}
+
+.custom-select.card-menu {
+    display: none;
+    flex: none;
+}
+
+.card-menu .custom-select-trigger {
+    min-width: 0;
+    width: var(--size-6);
+    height: var(--size-6);
+    padding: 0;
+    justify-content: center;
+}
+
+.card-menu.open .custom-select-trigger svg {
+    transform: none;
+}
+
+.card-menu .custom-select-menu {
+    left: auto;
+    right: 0;
+    min-width: var(--len-3);
+}
+
+.card-menu .custom-select-option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    width: 100%;
+    border: 0;
+    background: none;
+    font-family: var(--font);
+    text-align: left;
+    text-decoration: none;
+}
+
+.card-menu .custom-select-option:hover {
+    background: var(--surface2);
+}
+
+.card-menu .custom-select-option svg {
+    width: var(--size-4);
+    height: var(--size-4);
+    flex-shrink: 0;
+}
+
+.card-menu .custom-select-option span {
+    height: 18px;
+}
+
+.card-menu .custom-select-option.is-disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+.card-menu .custom-select-option--danger,
+.card-menu .custom-select-option--danger:hover {
+    color: var(--danger);
+}
+
+.card-menu .custom-select-option--danger:hover {
+    background: var(--danger-dim);
+}
+
+.custom-select-sep {
+    height: 1px;
+    margin: var(--space-1) 0;
+    background: var(--border);
 }
 
 .group-header {
@@ -3067,6 +3214,11 @@ tbody td {
     margin-bottom: var(--space-3);
 }
 
+.jobs-spacer {
+    border-top: 1px solid var(--border);
+    margin: var(--space-2) 0;
+}
+
 .job-row {
     background: var(--surface);
     border: 1px solid var(--border);
@@ -3095,6 +3247,10 @@ tbody td {
 
 .job-row-meta {
     min-width: 0;
+}
+
+#jobsMain {
+    padding: var(--space-8) var(--space-7) var(--space-2) var(--space-7);
 }
 
 #jobsMain .status-error {
@@ -4589,6 +4745,12 @@ html[data-theme="light"] .metric-card-interactive:hover {
     border-color: transparent;
 }
 
+.toggle-btn:disabled {
+    opacity: .4;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
 .toggle-btn.active[data-curve="equity"] {
     border-color: var(--success);
     color: var(--success);
@@ -5601,7 +5763,8 @@ table::-webkit-scrollbar-track,
         width: calc(100vw - var(--space-8));
         max-width: var(--len-7);
     }
-    .app-main {
+    .app-main,
+    #jobsMain {
         overflow-x: hidden;
         padding: var(--space-5) var(--space-4) calc(var(--tabbar-h) + var(--space-6));
     }
@@ -5731,6 +5894,15 @@ table::-webkit-scrollbar-track,
         top: auto;
         right: auto;
     }
+
+    .pagination-bar {
+        position: relative;
+        background: transparent;
+        border: none;
+        margin: 0 auto;
+        padding: var(--space-5) 0 0 0;
+        box-shadow: var(--shadow);
+    }
 }
 
 @media (max-width: 980px) {
@@ -5795,13 +5967,13 @@ table::-webkit-scrollbar-track,
         grid-template-columns: 1fr;
     }
 
-    .strategy-card-actions {
-        gap: var(--space-2);
+    .strategy-card-actions,
+    .strategy-card-sup .delete-btn {
+        display: none;
     }
 
-    .strategy-card-actions .btn {
-        font-size: var(--fs-base);
-        padding: var(--space-2) var(--space-3);
+    .custom-select.card-menu {
+        display: inline-flex;
     }
 
     .trades-list-header {
@@ -6141,26 +6313,6 @@ table::-webkit-scrollbar-track,
 
     .metric-value {
         font-size: var(--fs-2xl);
-    }
-
-    .strategy-card-actions {
-        display: flex;
-        justify-content: space-evenly;
-        padding-top: var(--space-3);
-    }
-
-    .strategy-card-actions .ml-auto {
-        grid-column: span 2;
-        justify-self: end;
-    }
-
-    .strategy-card-actions .btn {
-        height: auto;
-    }
-
-    .strategy-card-actions .btn>svg {
-        width: var(--size-4);
-        height: var(--size-4);
     }
 
     .cond-side-params {

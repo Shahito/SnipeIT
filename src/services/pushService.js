@@ -79,14 +79,12 @@ async function subscribePush(userId, subscription) {
     where: { endpoint: subscription.endpoint },
     update: {
       keys: subscription.keys,
-      userId: userId || null,
       userId,
       lang,
     },
     create: {
       endpoint: subscription.endpoint,
       keys: subscription.keys,
-      userId: userId || null,
       userId,
       lang,
     },
@@ -128,9 +126,17 @@ async function sendLocalizedNotificationToUser(userId, { titleKey, bodyKey, vars
   return { count: subscriptions.length }
 }
 
+// Scoped to the caller: nobody can remove another user's subscription
+async function unsubscribePush(userId, endpoint) {
+  if (!userId) throw new Error('UNAUTHORIZED')
+  if (typeof endpoint !== 'string' || !endpoint) throw new Error('MISSING_FIELDS')
+  await prisma.pushSubscription.deleteMany({ where: { endpoint, userId } })
+}
+
 module.exports = {
   isPushConfigured,
   getVapidPublicKey,
   subscribePush,
+  unsubscribePush,
   sendLocalizedNotificationToUser,
 }

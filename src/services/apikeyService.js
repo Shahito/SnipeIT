@@ -14,6 +14,7 @@ function generateRawKey() {
 
 async function createApiKey(userId, name) {
   if (!name || name.trim().length < 2) throw new Error('NAME_REQUIRED')
+  if (name.trim().length > 60) throw new Error('NAME_TOO_LONG')
 
   const count = await prisma.apiKey.count({ where: { userId } })
   if (count >= MAX_API_KEYS_PER_USER) throw new Error('API_KEY_LIMIT_REACHED')

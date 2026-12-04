@@ -1,6 +1,7 @@
 const _openCustomSelects = new Set()
+const TRANSITION_MS = 150
 
-function initCustomSelect(root, { onChange } = {}) {
+function initCustomSelect(root, { onChange, actionMenu = false } = {}) {
   if (!root || root.customSelect) return root && root.customSelect
   const trigger = root.querySelector('.custom-select-trigger')
   const label = root.querySelector('.custom-select-value')
@@ -11,15 +12,15 @@ function initCustomSelect(root, { onChange } = {}) {
 
   function close() {
     root.classList.remove('open')
-    menu.classList.add('hidden')
     trigger.setAttribute('aria-expanded', 'false')
     _openCustomSelects.delete(root)
+    setTimeout(() => menu.classList.add('hidden'), TRANSITION_MS)
   }
 
   function open() {
     _openCustomSelects.forEach(el => { if (el !== root) el.customSelect?.close() })
-    root.classList.add('open')
     menu.classList.remove('hidden')
+    requestAnimationFrame(() => root.classList.add('open'))
     trigger.setAttribute('aria-expanded', 'true')
     _openCustomSelects.add(root)
   }
@@ -51,18 +52,26 @@ function initCustomSelect(root, { onChange } = {}) {
 
   getOptions().forEach(opt => {
     opt.addEventListener('click', () => {
-      setValue(opt.dataset.value)
+      if (!actionMenu) setValue(opt.dataset.value)
       close()
     })
   })
 
-  document.addEventListener('click', e => {
+  const wasConnected = root.isConnected
+  const removeDocListeners = () => {
+    document.removeEventListener('click', onDocClick)
+    document.removeEventListener('keydown', onDocKeydown)
+  }
+  const onDocClick = e => {
+    if (wasConnected && !root.isConnected) return removeDocListeners()
     if (root.classList.contains('open') && !root.contains(e.target)) close()
-  })
-
-  document.addEventListener('keydown', e => {
+  }
+  const onDocKeydown = e => {
+    if (wasConnected && !root.isConnected) return removeDocListeners()
     if (e.key === 'Escape' && root.classList.contains('open')) close()
-  })
+  }
+  document.addEventListener('click', onDocClick)
+  document.addEventListener('keydown', onDocKeydown)
 
   root.customSelect = { setValue, getValue: () => root.dataset.value, syncLabel, open, close }
   syncLabel()

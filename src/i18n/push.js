@@ -21,11 +21,11 @@ function loadLocale(lang) {
 // falls back to the raw key if missing so a missing translation never crashes a push.
 function t(lang, key, vars = {}) {
   const dict = loadLocale(SUPPORTED_LANGS.includes(lang) ? lang : DEFAULT_LANG)
-  let str = dict[key] ?? key
-  for (const [k, v] of Object.entries(vars)) {
-    str = str.replace(`{${k}}`, v)
-  }
-  return str
+  const str = dict[key] ?? key
+  // Single pass: every occurrence is replaced, values are never re-scanned or parsed as patterns
+  return str.replace(/\{(\w+)\}/g, (match, name) =>
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match,
+  )
 }
 
 module.exports = { t, SUPPORTED_LANGS, DEFAULT_LANG }

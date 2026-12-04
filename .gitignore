@@ -34,3 +34,4 @@ python/**/__pycache__/
 python/**/*.pyc
 python/.cache/
 python/cache/
+python/snipeit_engine/adapters/live/

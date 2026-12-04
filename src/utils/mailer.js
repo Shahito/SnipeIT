@@ -60,7 +60,7 @@ const EMAIL_STRINGS = {
 async function sendVerificationEmail(to, token, lang = 'en') {
   const baseUrl = process.env.APP_URL || 'https://localhost:4000'
   const link = `${baseUrl}/verify-email.html?token=${token}`
-  const s = EMAIL_STRINGS[lang] || EMAIL_STRINGS.fr
+  const s = EMAIL_STRINGS[lang] || EMAIL_STRINGS.en
 
   const html = renderEmail({
     preheader: s.preheader,

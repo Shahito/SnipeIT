@@ -150,6 +150,7 @@ function setMaeColorByReason(enabled) {
 document.getElementById('maeDistToggleColorReason').addEventListener('click', () => setMaeColorByReason(!_maeColorByReason))
 
 function setMaeUnit(unit) {
+  if (unit === 'atr' && document.getElementById('maeToggleUnitAtr').disabled) return
   _maeUnit = unit
   maeDistributionChart.config.labelSuffix   = unit === 'atr' ? 'R' : '%'
   maeDistributionChart.config.labelDecimals = unit === 'atr' ? 2 : 1
@@ -162,6 +163,15 @@ function setMaeUnit(unit) {
 }
 document.getElementById('maeToggleUnitPct').addEventListener('click', () => setMaeUnit('pct'))
 document.getElementById('maeToggleUnitAtr').addEventListener('click', () => setMaeUnit('atr'))
+
+function renderMaeCharts(r) {
+  const atrBtn = document.getElementById('maeToggleUnitAtr')
+  const hasAtr = _binnedTotalCount(r.maeScatterAtr) > 0
+  atrBtn.disabled = !hasAtr
+  if (!hasAtr && _maeUnit === 'atr') setMaeUnit('pct')
+  maeDistributionChart.render(r)
+  maeScatterChart.render(r)
+}
 
 // MFE distribution (losing trades only) - inverse of MAE, same % / ATR toggle
 // pattern AND same minimum sample size logic: below it, neither MFE chart
@@ -234,6 +244,7 @@ function setMfeColorByReason(enabled) {
 document.getElementById('mfeDistToggleColorReason').addEventListener('click', () => setMfeColorByReason(!_mfeColorByReason))
 
 function setMfeUnit(unit) {
+  if (unit === 'atr' && document.getElementById('mfeToggleUnitAtr').disabled) return
   _mfeUnit = unit
   mfeDistributionChart.config.labelSuffix   = unit === 'atr' ? 'R' : '%'
   mfeDistributionChart.config.labelDecimals = unit === 'atr' ? 2 : 1
@@ -246,6 +257,15 @@ function setMfeUnit(unit) {
 }
 document.getElementById('mfeToggleUnitPct').addEventListener('click', () => setMfeUnit('pct'))
 document.getElementById('mfeToggleUnitAtr').addEventListener('click', () => setMfeUnit('atr'))
+
+function renderMfeCharts(r) {
+  const atrBtn = document.getElementById('mfeToggleUnitAtr')
+  const hasAtr = _binnedTotalCount(r.mfeScatterAtr) > 0
+  atrBtn.disabled = !hasAtr
+  if (!hasAtr && _mfeUnit === 'atr') setMfeUnit('pct')
+  mfeDistributionChart.render(r)
+  mfeScatterChart.render(r)
+}
 
 const MONTHLY_PERF_MIN_MONTHS = 4
 const monthlyChart = new MonthlyPerfChart('monthlyPerfCanvas', {
