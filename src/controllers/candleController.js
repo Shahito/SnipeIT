@@ -3,6 +3,7 @@ const {
   tfMinutes, extractNeeded, warmupCandles, computeColumns, mergeHtfColumn,
 } = require('../utils/indicatorEngine')
 const { getCachedKlines } = require('../utils/candleCache')
+const { binanceFetch } = require('../utils/binanceFetch')
 
 const BINANCE_KLINES = 'https://api.binance.com/api/v3/klines'
 const MAX_CANDLES_PER_CALL = 1000
@@ -26,7 +27,7 @@ async function fetchKlines(symbol, interval, startMs, endMs) {
     url.searchParams.set('endTime', String(endMs))
     url.searchParams.set('limit', String(MAX_CANDLES_PER_CALL))
 
-    const res = await fetch(url)
+    const res = await binanceFetch(url)
     if (!res.ok) throw new Error(`BINANCE_FETCH_FAILED_${res.status}`)
     const batch = await res.json()
     if (!Array.isArray(batch) || batch.length === 0) break
@@ -72,7 +73,10 @@ async function getCandlesController(req, res) {
     const symbol    = pairToSymbol(snap.pair)
     const timeframe = snap.timeframe
     const requestedStartMs = new Date(snap.startDate).getTime()
-    const requestedEndMs   = Math.min(new Date(snap.endDate).getTime(), Date.now())
+    // The backtest includes the whole last day (runner: end date + 1 day, exclusive)
+    const endDate = new Date(snap.endDate)
+    const endDayMs = Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), endDate.getUTCDate()) + 24 * 60 * 60 * 1000
+    const requestedEndMs   = Math.min(endDayMs, Date.now())
 
     if (!symbol || !timeframe || Number.isNaN(requestedStartMs) || Number.isNaN(requestedEndMs)) {
       return res.status(400).json({ error: 'INVALID_JOB_PARAMS' })

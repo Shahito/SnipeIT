@@ -1,6 +1,7 @@
-const isProd = !process.env.NODE_ENV ||
-                process.env.NODE_ENV === 'production' ||
-                process.env.NODE_ENV === 'prod'
+// Express reads NODE_ENV when the app is created: make it agree with isProd
+if (!process.env.NODE_ENV) process.env.NODE_ENV = 'production'
+
+const isProd = process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'prod'
 
 const allowEmailAliases = process.env.ALLOW_EMAIL_ALIASES !== 'false'
 

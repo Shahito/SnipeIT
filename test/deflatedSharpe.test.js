@@ -43,7 +43,11 @@ function job(id, sharpe, periodsPerYear = 365) {
 }
 
 const single = computeSweepDsr([job(1, 0.1)])
-expectClose('single trial equals PSR', single.get(1), psr(0.1, 0, 3, 365, 0), 1e-12)
+expectTrue('a single trial gets no DSR', single.size === 0)
+
+// Same result hash = same trial: one distinct trial left, so no DSR
+const twins = computeSweepDsr([{ ...job(1, 0.1), resultHash: 'a' }, { ...job(2, 0.1), resultHash: 'a' }])
+expectTrue('identical runs count as one trial', twins.size === 0)
 
 const sweep = [job(1, 0.12), job(2, 0.02), job(3, 0.05), job(4, -0.03), job(5, 0.08)]
 const deflated = computeSweepDsr(sweep)

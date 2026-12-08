@@ -2,7 +2,7 @@ const crypto = require('crypto')
 const prisma = require('../utils/prisma')
 const bcrypt = require('bcrypt')
 const { signToken } = require('../utils/jwt')
-const { sendVerificationEmail } = require('../utils/mailer')
+const { sendVerificationEmail, sendChangeEmailVerification } = require('../utils/mailer')
 const { evaluatePassword } = require('../utils/passwordPolicy')
 const { canonicalizeEmail, hasAliasTag } = require('../utils/emailNormalize')
 const { allowEmailAliases } = require('../utils/env')
@@ -266,7 +266,7 @@ async function resendVerificationEmail(username, lang = 'en') {
   return true
 }
 
-async function changeEmail(userId, currentPassword, newEmail) {
+async function changeEmail(userId, currentPassword, newEmail, lang = 'en') {
   const user = await prisma.user.findUnique({ where: { id: userId } })
   if (!user) throw new Error('USER_NOT_FOUND')
 
@@ -313,7 +313,7 @@ async function changeEmail(userId, currentPassword, newEmail) {
   // the mail provider hiccups - the pending state is already saved, and the
   // user (or a later webhook) can still act on it.
   try {
-    await sendVerificationEmail(normalizedEmail, verificationToken)
+    await sendChangeEmailVerification(normalizedEmail, verificationToken, lang)
   } catch (e) {
     console.error('[authService] Failed to send change-email confirmation:', e.message)
     await releaseCooldown(user.id, user.lastVerificationEmailAt)

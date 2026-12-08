@@ -8,19 +8,27 @@ const METRIC_TARGET_CARD = {
 }
 
 INFO_TIP_RICH.sharpe = {
+  image: {
+    src: '/images/info/formula.png',
+    srcDark: '/images/info/formula-dark.png',
+    alt: 'Formule du ratio de Sharpe',
+  },
   chart: {
     type: 'line',
-    data: [-0.4, -0.7, -0.9, -1.6, -1.9, -1.7, 0.4, 0.7, 0.9, 1.6, 1.9, 1.7, 2.1, 1.1, 1.3, 1.2],
-    color: '--success',
+    data: [-0.4, -0.7, -0.9, -1.6, -1.9, -1.7, 0.4, 0.7, 0.9, 1.6, 1.9, 1.7, 2.5, 1.1, 1.3, 1.2],
+    color: '--secondary',
+    smooth: true,
     fill: false,
+    labelSize: 12,
     zones: [
       { from: 1, to: 2, color: '--danger-dim' },
       { from: 0, to: 1, color: '--success-dim' },
     ],
     hLines: [
-      { value: 1, color: '--text-muted', label: 'lower' },
+      { value: 1, color: '--infographic1', label: 'lower' },
       { value: 2, color: '--text-muted', label: 'upper' },
     ],
+    vLines: [{ index: 3, color: '--infographic2', label: 'verti.' }],
   },
   sources: [
     { label: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Sharpe_ratio' },

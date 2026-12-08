@@ -57,6 +57,35 @@ const EMAIL_STRINGS = {
   },
 }
 
+const CHANGE_EMAIL_STRINGS = {
+  fr: {
+    preheader: 'Confirme ta nouvelle adresse e-mail pour la valider sur ton compte SnipeIT.',
+    title: 'Confirme ta nouvelle adresse e-mail',
+    bodyHtml: `
+      <p style="margin:0 0 12px;">Tu as demandé à changer l'adresse e-mail de ton compte SnipeIT. Confirme cette
+      nouvelle adresse pour valider le changement (le lien est valable 24h) :</p>
+    `,
+    ctaLabel: 'Confirmer ma nouvelle adresse',
+    footerNote: (link) => `Si tu n'es pas à l'origine de cette demande, ignore simplement cet e-mail, ton adresse actuelle restera inchangée.
+      Le lien ne fonctionne pas ? Copie-colle celui-ci : <a href="${link}" style="color:#7893CC;">${link}</a>`,
+    subject: 'Confirme ta nouvelle adresse e-mail - SnipeIT',
+    text: (link) => `Confirme ta nouvelle adresse e-mail.\n\nTu as demandé à changer l'adresse e-mail de ton compte SnipeIT. Confirme cette nouvelle adresse en cliquant sur ce lien (valable 24h) :\n${link}\n\nSi tu n'es pas à l'origine de cette demande, ignore cet e-mail.`,
+  },
+  en: {
+    preheader: 'Confirm your new email address to update your SnipeIT account.',
+    title: 'Confirm your new email address',
+    bodyHtml: `
+      <p style="margin:0 0 12px;">You requested to change the email address on your SnipeIT account. Confirm this
+      new address to complete the change (this link is valid for 24h):</p>
+    `,
+    ctaLabel: 'Confirm my new address',
+    footerNote: (link) => `If you didn't request this change, just ignore this email, your current address will stay unchanged.
+      Link not working? Copy and paste this one instead: <a href="${link}" style="color:#7893CC;">${link}</a>`,
+    subject: 'Confirm your new email address - SnipeIT',
+    text: (link) => `Confirm your new email address.\n\nYou requested to change the email address on your SnipeIT account. Confirm this new address by clicking this link (valid for 24h):\n${link}\n\nIf you didn't request this change, just ignore this email.`,
+  },
+}
+
 async function sendVerificationEmail(to, token, lang = 'en') {
   const baseUrl = process.env.APP_URL || 'https://localhost:4000'
   const link = `${baseUrl}/verify-email.html?token=${token}`
@@ -86,4 +115,33 @@ async function sendVerificationEmail(to, token, lang = 'en') {
   return data
 }
 
-module.exports = { sendVerificationEmail }
+async function sendChangeEmailVerification(to, token, lang = 'en') {
+  const baseUrl = process.env.APP_URL || 'https://localhost:4000'
+  const link = `${baseUrl}/verify-email.html?token=${token}`
+  const s = CHANGE_EMAIL_STRINGS[lang] || CHANGE_EMAIL_STRINGS.en
+
+  const html = renderEmail({
+    preheader: s.preheader,
+    title: s.title,
+    bodyHtml: s.bodyHtml,
+    cta: { label: s.ctaLabel, url: link },
+    footerNote: s.footerNote(link),
+  }, baseUrl, lang)
+
+  const { data, error } = await getClient().emails.send({
+    from: process.env.MAIL_FROM || 'SnipeIT <no-reply@snipeit.local>',
+    to,
+    subject: s.subject,
+    text: s.text(link),
+    html,
+    tags: [{ name: 'category', value: 'email-change' }],
+  })
+
+  if (error) {
+    throw new Error(`Resend failed to send change-email confirmation: ${error.message || error.name || 'unknown error'}`)
+  }
+
+  return data
+}
+
+module.exports = { sendVerificationEmail, sendChangeEmailVerification }

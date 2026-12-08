@@ -1,6 +1,6 @@
 // Verifies that src/utils/indicatorEngine.js (JS - used by candleController.js
 // for the /candles API and by public/js/trade-chart.js to render the chart)
-// and python/indicators.py (the actual backtest engine) produce the same
+// and python/snipeit_engine/engine/indicators.py (the actual backtest engine) produce the same
 // values on the same fixed candle set (test/fixtures/candles.json).
 //
 // indicatorEngine.js is the ONLY JS indicator implementation in this project

@@ -28,6 +28,8 @@ CONFIRMED_END_FILE = "confirmed_end.txt"
 # How long a confirmed-empty gap is trusted before being re-checked
 # Adjustable via .env.
 CONFIRMED_GAP_TTL_DAYS = int(os.getenv("OHLCV_CONFIRMED_GAP_TTL_DAYS", "7"))
+# Attempts per page of candles on transient network errors
+FETCH_ATTEMPTS = 3
 
 # Kept in sync with backtest.py's _TF_MINUTES. Duplicated on purpose: this module
 # is a standalone low-level cache layer and should not import the heavier backtest
@@ -42,9 +44,16 @@ def _timeframe_to_minutes(tf: str) -> int:
     return _TF_MINUTES.get(tf, 60)  # default to 1h if unknown
 
 
+def _write_text_atomic(path: Path, text: str) -> None:
+    """Write to a temp file then rename, so a crash never leaves a half written file."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
 def _save_fetch_start(cache_dir: Path, start: datetime) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
-    (cache_dir / SENTINEL).write_text(start.isoformat())
+    _write_text_atomic(cache_dir / SENTINEL, start.isoformat())
 
 def _load_fetch_start(cache_dir: Path) -> datetime | None:
     p = cache_dir / SENTINEL
@@ -53,7 +62,7 @@ def _load_fetch_start(cache_dir: Path) -> datetime | None:
 
 def _save_confirmed_end(cache_dir: Path, end: datetime) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
-    (cache_dir / CONFIRMED_END_FILE).write_text(end.isoformat())
+    _write_text_atomic(cache_dir / CONFIRMED_END_FILE, end.isoformat())
 
 def _load_confirmed_end(cache_dir: Path) -> datetime | None:
     p = cache_dir / CONFIRMED_END_FILE
@@ -105,7 +114,7 @@ def _save_confirmed_gap(cache_dir: Path, gap_start: datetime, gap_end: datetime)
         "gap_end": gap_end.isoformat(),
         "detected_at": datetime.utcnow().isoformat(),
     })
-    p.write_text(json.dumps(raw))
+    _write_text_atomic(p, json.dumps(raw))
 
 def _remove_confirmed_gap(cache_dir: Path, gap_start: datetime, gap_end: datetime) -> None:
     """Drops a stale confirmed-gap entry once the exchange has backfilled it.
@@ -124,7 +133,7 @@ def _remove_confirmed_gap(cache_dir: Path, gap_start: datetime, gap_end: datetim
 
     filtered = [e for e in raw if _entry_dates(e) != (gap_start, gap_end)]
     if len(filtered) != len(raw):
-        p.write_text(json.dumps(filtered))
+        _write_text_atomic(p, json.dumps(filtered))
 
 def _is_confirmed_gap(gap_start, gap_end, confirmed) -> bool:
     now = datetime.utcnow()
@@ -184,7 +193,9 @@ def _save_to_disk(cache_dir: Path, df: pd.DataFrame) -> None:
                 group = pd.concat([group, existing]).drop_duplicates(subset=["timestamp"]).sort_values("timestamp")
             except Exception:
                 pass
-        group.to_parquet(path, index=False)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        group.to_parquet(tmp, index=False)
+        os.replace(tmp, path)
     log.debug(f"Cache saved: {cache_dir} ({len(df)} candles)")
 
 
@@ -222,6 +233,19 @@ def _fetch_from_exchange(exchange_id: str, pair: str, timeframe: str,
 
     exchange.session.hooks["response"].append(_log_http_status)
 
+    def _fetch_batch(since_ms):
+        """One page of candles, retried on transient errors (timeout, rate limit, 5xx)."""
+        for attempt in range(1, FETCH_ATTEMPTS + 1):
+            try:
+                return exchange.fetch_ohlcv(pair, timeframe, since=since_ms, limit=1000)
+            except ccxt.NetworkError as e:
+                # 418 = IP banned: retrying only makes the ban longer
+                if "418" in str(e) or "banned" in str(e).lower() or attempt == FETCH_ATTEMPTS:
+                    raise
+                wait = 2 ** attempt  # 2s, then 4s
+                log.warning(f"{pair}/{timeframe}: {type(e).__name__}, retry {attempt}/{FETCH_ATTEMPTS - 1} in {wait}s")
+                time.sleep(wait)
+
     step_ms = _timeframe_to_minutes(timeframe) * 60 * 1000
 
     since_ms = int(start.replace(tzinfo=timezone.utc).timestamp() * 1000)
@@ -229,7 +253,7 @@ def _fetch_from_exchange(exchange_id: str, pair: str, timeframe: str,
 
     all_ohlcv = []
     while since_ms < until_ms:
-        batch = exchange.fetch_ohlcv(pair, timeframe, since=since_ms, limit=1000)
+        batch = _fetch_batch(since_ms)
         if not batch:
             since_ms += step_ms * 1000
             time.sleep(exchange.rateLimit / 1000)

@@ -62,12 +62,24 @@ function hasStats(s) {
   return !!s && [s.sharpe, s.skew, s.kurtosis, s.obs, s.periodsPerYear].every(Number.isFinite)
 }
 
-// jobs: [{ id, returnStats }] of one sweep. Returns Map(jobId, dsr)
+// jobs: [{ id, resultHash, returnStats }] of one sweep. Returns Map(jobId, dsr)
 // The benchmark uses annualized Sharpe values because timeframes can differ
 function computeSweepDsr(jobs) {
   const rows = jobs.filter(j => hasStats(j.returnStats))
-  const annual = rows.map(j => j.returnStats.sharpe * Math.sqrt(j.returnStats.periodsPerYear))
-  const benchmarkAnnual = expectedMaxSharpe(rows.length, sampleStd(annual))
+
+  // Runs with the same result hash are one trial, not several (e.g. reused from an earlier sweep)
+  const seen = new Set()
+  const trials = rows.filter(j => {
+    const key = j.resultHash || `job:${j.id}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  // Deflating needs at least two distinct trials: below that, no DSR (the UI shows "-")
+  if (trials.length < 2) return new Map()
+
+  const annual = trials.map(j => j.returnStats.sharpe * Math.sqrt(j.returnStats.periodsPerYear))
+  const benchmarkAnnual = expectedMaxSharpe(trials.length, sampleStd(annual))
 
   const byJob = new Map()
   for (const { id, returnStats: s } of rows) {

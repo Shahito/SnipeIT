@@ -47,6 +47,20 @@ window.INFO_TIP_RICH = window.INFO_TIP_RICH || {};
     return v
   }
 
+  function tracePoints(ctx, pts, smooth) {
+    ctx.moveTo(pts[0].x, pts[0].y)
+    if (!smooth || pts.length < 3) {
+      pts.slice(1).forEach(p => ctx.lineTo(p.x, p.y))
+      return
+    }
+    for (let i = 1; i < pts.length - 1; i++) {
+      const midX = (pts[i].x + pts[i + 1].x) / 2
+      const midY = (pts[i].y + pts[i + 1].y) / 2
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY)
+    }
+    ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y)
+  }
+
   function drawTipChart(canvas, spec) {
     const dpr = window.devicePixelRatio || 1
     const w = canvas.clientWidth
@@ -107,7 +121,7 @@ window.INFO_TIP_RICH = window.INFO_TIP_RICH || {};
         ctx.save()
         ctx.globalAlpha = 0.15
         ctx.beginPath()
-        pts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y))
+        tracePoints(ctx, pts, spec.smooth)
         ctx.lineTo(pts[pts.length - 1].x, padTop + ch)
         ctx.lineTo(pts[0].x, padTop + ch)
         ctx.closePath()
@@ -117,7 +131,7 @@ window.INFO_TIP_RICH = window.INFO_TIP_RICH || {};
       }
 
       ctx.beginPath()
-      pts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y))
+      tracePoints(ctx, pts, spec.smooth)
       ctx.strokeStyle = color
       ctx.lineWidth = 1.5
       ctx.lineJoin = 'round'
@@ -197,6 +211,11 @@ window.INFO_TIP_RICH = window.INFO_TIP_RICH || {};
     return s.label || s.url
   }
 
+  function resolveImageSrc(image) {
+    const theme = document.documentElement.getAttribute('data-theme') || 'dark'
+    return theme === 'dark' && image.srcDark ? image.srcDark : image.src
+  }
+
   function renderRich(pop, spec, text) {
     const sourcesHtml = (spec.sources || []).map(s =>
       `<a class="info-tip-source" href="${s.url}" target="_blank" rel="noopener">${ICONS.link_ext}<span>${resolveLabel(s)}</span></a>`
@@ -204,7 +223,7 @@ window.INFO_TIP_RICH = window.INFO_TIP_RICH || {};
 
     pop.innerHTML = `
       ${text ? `<div class="info-tip-body">${text}</div>` : ''}
-      ${spec.image ? `<img class="info-tip-img" src="${spec.image.src}" alt="${spec.image.alt || ''}" loading="lazy">` : ''}
+      ${spec.image ? `<img class="info-tip-img" src="${resolveImageSrc(spec.image)}" alt="${spec.image.alt || ''}" loading="lazy">` : ''}
       ${spec.chart ? '<canvas class="info-tip-chart"></canvas>' : ''}
       ${sourcesHtml ? `<div class="info-tip-sources">${sourcesHtml}</div>` : ''}
     `
@@ -332,6 +351,16 @@ window.INFO_TIP_RICH = window.INFO_TIP_RICH || {};
 
   window.addEventListener('scroll', hide, true)
   window.addEventListener('resize', hide)
+
+  document.addEventListener('theme:changed', () => {
+    if (!activeEl) return
+    const rich = resolveRich(activeEl)
+    if (!rich) return
+    const img = popup.querySelector('.info-tip-img')
+    if (img && rich.image) img.src = resolveImageSrc(rich.image)
+    const canvas = popup.querySelector('.info-tip-chart')
+    if (canvas && rich.chart) drawTipChart(canvas, rich.chart)
+  })
 
   function init() {
     upgrade(document.body)

@@ -112,8 +112,7 @@ class StrategyEngine:
         # Risk needs ATR too, one candle lagged - always tracked even if
         # no condition ever references ATR directly.
         self._atr_key = IndicatorKey("ATR", atr_period)
-        if risk.needs_atr:
-            base_keys[self._atr_key] = max(base_keys.get(self._atr_key, 0), 1)
+        base_keys[self._atr_key] = max(base_keys.get(self._atr_key, 0), 1)
 
         self._base_mgr = IndicatorManager(list(base_keys.keys()))
         self._histories: dict = {}
@@ -155,8 +154,7 @@ class StrategyEngine:
         lookback/offset margin (the two stack - see engine/warmup.py and
         ConditionSet.max_history_needed)."""
         refs = list(self._all_refs)
-        if self.risk.needs_atr:
-            refs = refs + [RefSpec("ATR", self._atr_key.period)]
+        refs = refs + [RefSpec("ATR", self._atr_key.period)]
         convergence = warmup_candles_for_refs(refs, self.base_tf_minutes)
         history_margin = max(self.entry_cs.max_history_needed(), self.exit_cs.max_history_needed())
         return convergence + history_margin
@@ -230,7 +228,7 @@ class StrategyEngine:
             if self.exit_cs.groups else False
 
         atr_prev = self._prev_atr
-        self._prev_atr = self._base_mgr.value(self._atr_key) if self.risk.needs_atr else None
+        self._prev_atr = self._base_mgr.value(self._atr_key)
 
         return SignalStep(entry_signal=entry_signal, exit_signal=exit_signal, atr_prev=atr_prev)
 

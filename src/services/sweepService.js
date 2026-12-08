@@ -6,6 +6,7 @@ const { usesTrailingTp } = require('../utils/exitsModel')
 const { SWEEP_WARNING_THRESHOLD, SWEEP_ALL_RUNS_THRESHOLD } = require('../config/sweep')
 const { MAX_ACTIVE_JOBS, MAX_STORED_JOBS, MAX_SWEEPS_PER_HOUR } = require('../config/quotas')
 const { CATEGORIES, categoryOf } = require('../config/coinCategories')
+const { MIN_WORKER_VERSION } = require('../config/worker')
 const { emitToUser } = require('../utils/eventBus')
 const { computeSweepDsr } = require('../utils/deflatedSharpe')
 const { sendLocalizedNotificationToUser } = require('./pushService')
@@ -20,7 +21,10 @@ function stableStringify(value) {
 }
 
 function computeResultHash(snapshot) {
-  return crypto.createHash('sha256').update(stableStringify(snapshot)).digest('hex')
+  // Workers older than MIN_WORKER_VERSION are refused, so a result always comes from an engine
+  // at least that recent. Raising it (after an engine fix) stops older results from being reused
+  const engine = MIN_WORKER_VERSION || '0'
+  return crypto.createHash('sha256').update(`engine:${engine}|${stableStringify(snapshot)}`).digest('hex')
 }
 
 // Potentially sweepable fields (see strategyService.validateStrategy).
@@ -112,17 +116,29 @@ async function createSweepTx(tx, strategyId, userId, confirmLarge) {
     throw err
   }
 
+  // Identical snapshots (e.g. sweeping the period of a disabled rule) run only once
+  const resolvedByHash = new Map()
+  const snapshots = []
+  for (const combo of combinations) {
+    const snapshot = buildSnapshot(strategy, combo)
+    const hash = computeResultHash(snapshot)
+    if (resolvedByHash.has(hash)) continue
+    resolvedByHash.set(hash, true)
+    snapshots.push({ combo, snapshot, hash })
+  }
+  const runCount = snapshots.length
+
   // Quotas, checked before anything is written
   const [activeJobs, storedJobs, recentSweeps] = await Promise.all([
     tx.backtestJob.count({ where: { strategy: { userId }, status: { in: ['pending', 'running'] } } }),
     tx.backtestJob.count({ where: { strategy: { userId } } }),
-    totalRuns > 1
+    runCount > 1
       ? tx.sweepGroup.count({
           where: { userId, totalRuns: { gt: 1 }, createdAt: { gt: new Date(Date.now() - 60 * 60 * 1000) } },
         })
       : 0,
   ])
-  if (activeJobs + totalRuns > MAX_ACTIVE_JOBS || storedJobs + totalRuns > MAX_STORED_JOBS) {
+  if (activeJobs + runCount > MAX_ACTIVE_JOBS || storedJobs + runCount > MAX_STORED_JOBS) {
     throw new Error('QUOTA_EXCEEDED')
   }
   if (recentSweeps >= MAX_SWEEPS_PER_HOUR) throw new Error('RATE_LIMIT_EXCEEDED')
@@ -133,17 +149,9 @@ async function createSweepTx(tx, strategyId, userId, confirmLarge) {
       userId,
       name:               strategy.name,
       definitionSnapshot: definition,
-      totalRuns,
+      totalRuns:          runCount,
       status: 'pending',
     },
-  })
-
-   const resolvedByHash = new Map()
-  const snapshots = combinations.map(combo => {
-    const snapshot = buildSnapshot(strategy, combo)
-    const hash = computeResultHash(snapshot)
-    resolvedByHash.set(hash, true)
-    return { combo, snapshot, hash }
   })
 
   const reusableJobs = await tx.backtestJob.findMany({
@@ -251,6 +259,7 @@ async function getSweepGroup(id, userId) {
           maxDrawdown: true,
           sharpeRatio: true,
           returnStats: true,
+          resultHash: true,
           errorMessage: true,
           jobTags: { include: { tag: true } },
         },
@@ -313,7 +322,7 @@ async function getSweepGroup(id, userId) {
 
   // DSR needs the whole sweep
   const dsrByJob = computeSweepDsr(done)
-  const doneRows = done.map(({ returnStats, ...j }) => ({ ...j, dsr: dsrByJob.get(j.id) ?? null }))
+  const doneRows = done.map(({ returnStats, resultHash, ...j }) => ({ ...j, dsr: dsrByJob.get(j.id) ?? null }))
 
   const byPnl = (a, b) => (b.pnlPercent ?? -Infinity) - (a.pnlPercent ?? -Infinity)
   const smallSweep = doneRows.length <= SWEEP_ALL_RUNS_THRESHOLD

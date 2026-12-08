@@ -30,6 +30,7 @@ async function validatePairsController(req, res) {
 // Recent ATR as a % of price: indicative only, gives the exits slider a realistic axis
 const ATR_REF_TTL_MS = 10 * 60 * 1000
 const ATR_REF_MAX_CANDLES = 1000 // one Binance call
+const ATR_REF_MAX_ENTRIES = 500
 const _atrRefCache = new Map()
 
 async function atrRefController(req, res) {
@@ -61,6 +62,9 @@ async function atrRefController(req, res) {
     if (!Number.isFinite(last) || !(price > 0)) return res.status(404).json({ error: 'NO_DATA' })
 
     const value = { pair, timeframe, period, atrPct: Math.round((last / price) * 10000) / 100 }
+    // Bounded cache: a Map keeps insertion order, so the first key is the oldest
+    _atrRefCache.delete(key)
+    if (_atrRefCache.size >= ATR_REF_MAX_ENTRIES) _atrRefCache.delete(_atrRefCache.keys().next().value)
     _atrRefCache.set(key, { at: Date.now(), value })
     res.json(value)
   } catch (e) {

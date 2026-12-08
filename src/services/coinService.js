@@ -1,5 +1,7 @@
 const { CATEGORIES, categoryOf, nameOf } = require('../config/coinCategories')
 
+const { binanceFetch } = require('../utils/binanceFetch')
+
 const BINANCE_EXCHANGE_INFO_URL = 'https://api.binance.com/api/v3/exchangeInfo'
 const BINANCE_TICKER_24H_URL = 'https://api.binance.com/api/v3/ticker/24hr'
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000 // 6h - the list of tradable pairs doesn't change often
@@ -22,7 +24,7 @@ async function getTradingSymbols() {
   if (_cache.symbols && Date.now() - _cache.fetchedAt < CACHE_TTL_MS) return _cache.symbols
 
   try {
-    const res = await fetch(BINANCE_EXCHANGE_INFO_URL)
+    const res = await binanceFetch(BINANCE_EXCHANGE_INFO_URL)
     if (!res.ok) throw new Error(`Binance API ${res.status}`)
     const json = await res.json()
     const symbols = json.symbols
@@ -44,7 +46,7 @@ async function getTicker24hVolumes() {
   }
 
   try {
-    const res = await fetch(BINANCE_TICKER_24H_URL)
+    const res = await binanceFetch(BINANCE_TICKER_24H_URL)
     if (!res.ok) throw new Error(`Binance API ${res.status}`)
     const json = await res.json()
     const volumes = new Map(json.map(t => [t.symbol, parseFloat(t.quoteVolume) || 0]))

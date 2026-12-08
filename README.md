@@ -57,7 +57,7 @@ A landing page with more details is up at **[snipeit.shabox.dev](https://snipeit
 | 🔁 **Parameter sweeps** | Turn any field (timeframe, position size, SL/TP, indicator periods...) into a range of values and backtest every combination across multiple pairs in one launch |
 | 📊 **Sweep analytics** | Global stats, best/worst/all runs, results grouped by pair category, and per-parameter sensitivity - to see which knobs actually move the needle |
 | ⚙️ **Decoupled worker** | A Python worker polls for pending jobs, runs the simulation, and reports back - run it anywhere, scale it independently from the web app |
-| 🔑 **API keys** | Scoped keys to authenticate one or several workers against your account |
+| 🔑 **API keys** | Up to 5 keys per account to authenticate your workers. One key serves one live worker at a time: starting a second worker with the same key stops the first |
 | 🏷️ **Tags & pair categories** | Organize jobs with custom tags, group pairs into categories (majors, meme coins, L1s...) for cleaner sweep breakdowns |
 | 🌍 **i18n** | Full UI in English and French |
 
@@ -78,13 +78,19 @@ A landing page with more details is up at **[snipeit.shabox.dev](https://snipeit
 
 The code is open source - if you're a developer and want to host your own version, you're welcome to.
 
+**Requirements**
+
+- Node.js 22 LTS recommended (18 is the minimum to run the server, 21+ is needed for `npm test`)
+- MySQL 8
+- Python 3.10+ for the worker
+
 ```bash
 git clone https://github.com/Shahito/snipeit.git
 cd snipeit
 
 npm install
 cp .env.example .env    # fill in DATABASE_URL, JWT_SECRET, etc. - see below
-npx prisma migrate dev --name init
+npx prisma migrate dev     # applies the migrations and generates the Prisma client
 npm run dev
 ```
 
@@ -98,7 +104,8 @@ npm run dev
 | `JWT_SECRET` | ✅ | Long random string used to sign session tokens |
 | `NODE_ENV` | ✅ | `development` or `production` |
 | `PORT` | - | HTTP port (default `4000`) |
-| `APP_URL` | - | Public base URL of the app |
+| `APP_URL` | ✅ in production | Public base URL of the app, used in email links. The server refuses to start in production without it |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | - | Web push keys (`npx web-push generate-vapid-keys`). Leave empty to disable push notifications |
 | `CANDLE_CACHE_DIR` | - | Where cached OHLCV chart data is stored (default `./cache/candles`) |
 | `CANDLE_CACHE_MAX_AGE_DAYS` | - | Days of inactivity before a cached pair/timeframe is purged (default `30`) |
 | `RESEND_API_KEY` | - | [Resend](https://resend.com) key for transactional email (leave empty in dev) |
@@ -106,7 +113,8 @@ npm run dev
 | `RESEND_WEBHOOK_SECRET` | - | Signing secret for the Resend delivery webhook |
 | `ALLOW_EMAIL_ALIASES` | - | Accept `+tag`/dot Gmail-style aliases as the same account (default `true`) |
 | `WORKER_RELEASE_REPO` | - | GitHub repo (`owner/name`) whose releases ship the worker. Empty disables the download button and update checks |
-| `MIN_WORKER_VERSION` | - | Refuse workers older than this version (HTTP 426). Empty = no minimum |
+| `MIN_WORKER_VERSION` | - | Refuse workers older than this version (HTTP 426), `x.y.z` format. Also part of the reuse fingerprint of past results: raise it after an engine fix so old results are not reused. Empty = no minimum |
+| `MAX_JOB_DURATION_MIN` | - | A running job older than this is failed even if its worker is alive (default `30`) |
 
 ### Run your own worker
 
@@ -118,7 +126,7 @@ cd python
 pip install -r requirements.txt
 cp .env.example .env    # fill in SNIPEIT_API_KEY, SNIPEIT_BASE_URL
 
-python snipeit_worker.py
+python3 -m snipeit_engine.worker.snipeit_worker
 ```
 
 | Variable | Required | Description |
@@ -128,11 +136,12 @@ python snipeit_worker.py
 | `POLL_INTERVAL` | - | Seconds between each job poll (default `10`) |
 | `HEARTBEAT_INTERVAL` | - | Seconds between each heartbeat (default `20`) |
 | `OHLCV_CONFIRMED_GAP_TTL_DAYS` | - | Days before a confirmed gap in cached candle data is re-checked (default `7`) |
+| `ENV` | - | `development` for readable logs, anything else for production logging (default `production`) |
 
 
 ### Releasing the worker
 
-Workers are published as GitHub releases tagged `worker-vX.Y.Z`. Bump `__version__` in `python/snipeit_worker.py`, then:
+Workers are published as GitHub releases tagged `worker-vX.Y.Z`. Bump `__version__` in `python/snipeit_engine/worker/snipeit_worker.py`, then:
 
 ```bash
 git tag worker-v1.1.0
@@ -142,6 +151,17 @@ git push origin worker-v1.1.0
 The `Release worker` workflow checks that the tag matches `__version__`, builds `snipeit-worker.zip` and publishes the release. Set `WORKER_RELEASE_REPO` on the server so the API Keys page can link to it.
 
 <br/>
+
+### Tests
+
+```bash
+npm test                # unit tests, DSR and i18n checks
+npm run test:parity     # JS vs Python indicator parity (needs Python with numpy and pandas)
+```
+
+### Deployment notes
+
+The API listens on `127.0.0.1` only: put it behind a reverse proxy (nginx, Caddy) that terminates HTTPS. In production (`NODE_ENV=production`, or unset) cookies are `Secure`, rate limits are on and `APP_URL` is required. Do not run `prisma migrate dev` or `reset` in production, only `prisma migrate deploy`.
 
 ## License
 

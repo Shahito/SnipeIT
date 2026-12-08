@@ -1,13 +1,14 @@
 const prisma = require('../utils/prisma')
+const { MIN_WORKER_VERSION } = require('../config/worker')
 
 const INSTANCE_RE = /^[A-Za-z0-9_-]{16,64}$/
 
 // One live worker per API key, last started wins.
 // A worker claims the key on startup (X-Worker-Takeover), any other instance then gets 409.
-// Workers that send no instance id are not enforced: raise MIN_WORKER_VERSION to force it.
+// A worker that sends no instance id predates this rule: it is refused like an outdated worker.
 module.exports = async function workerInstanceGate(req, res, next) {
   const instance = req.get('x-worker-instance')
-  if (!instance) return next()
+  if (!instance) return res.status(426).json({ error: 'WORKER_OUTDATED', minVersion: MIN_WORKER_VERSION || '?' })
   if (!INSTANCE_RE.test(instance)) return res.status(400).json({ error: 'INVALID_INSTANCE' })
 
   try {

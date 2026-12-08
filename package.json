@@ -8,6 +8,7 @@
     "sync": "browser-sync start --proxy 'localhost:5100' --files 'public/css/**/*.css, *.html, public/js/**/*.js' --port 5101",
     "dev": "concurrently \"npm:server\" \"npm:sync\"",
     "start": "node app.js",
+    "test": "node --test \"test/unit/*.test.js\" && npm run test:dsr && npm run test:i18n",
     "test:parity": "node test/indicatorParity.test.js",
     "test:dsr": "node test/deflatedSharpe.test.js",
     "test:i18n-sync": "node test/i18nLocalesSync.test.js",

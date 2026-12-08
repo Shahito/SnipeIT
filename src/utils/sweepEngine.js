@@ -1,4 +1,5 @@
 const { SWEEP_MAX_COMBINATIONS } = require('../config/sweep')
+const { SETTING_KEYS } = require('../config/indicatorSettings')
 
 // Whitelist of field names a sweep axis path may traverse.
 // Anything outside this set is rejected, independent of the cloning strategy used downstream.
@@ -13,8 +14,9 @@ const ALLOWED_SWEEP_KEYS = new Set([
   'combineOp', 'combineIndicator', 'combinePeriod', 'combineSource', 'combineOffset', 'combineSettings',
   'valueIndicatorOffset', 'valueIndicatorTimeframe', 'valueIndicatorSettings',
   'valueCombineOp', 'valueCombineIndicator', 'valueCombinePeriod', 'valueCombineSource', 'valueCombineOffset', 'valueCombineSettings',
-  'fast', 'slow', 'signal',
 ])
+// Indicator setting keys come from config/indicatorSettings.js
+for (const key of SETTING_KEYS) ALLOWED_SWEEP_KEYS.add(key)
 
 function assertAllowedKey(key) {
   if (!ALLOWED_SWEEP_KEYS.has(key)) throw new Error(`SWEEP_KEY_NOT_ALLOWED:${key}`)

@@ -3,6 +3,7 @@ const { isSweepMarker } = require('../utils/sweepEngine')
 const { validateExits, normalizeExits, normalizeExecution } = require('../utils/exitsModel')
 const { STRATEGY_NAME_MAX_LENGTH, STRATEGY_DESCRIPTION_MAX_LENGTH } = require('../config/strategy')
 const { MAX_STRATEGIES, MAX_STRATEGIES_PER_HOUR } = require('../config/quotas')
+const { INDICATOR_SETTINGS } = require('../config/indicatorSettings')
 const { refreshSweepGroupStatus } = require('./sweepService')
 
 // Appends a suffix (" (copy)", " (snapshot)") to a base name while guaranteeing the
@@ -65,6 +66,48 @@ const VALID_TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h'
 // Each rule costs an indicator computation in the worker
 const MAX_RULES_PER_STRATEGY = 50
 
+// Rule fields the worker reads (python engine/conditions.py), plus the UI-only multiplier mode
+const RULE_KEYS = new Set([
+  'enabled', 'indicator', 'operator', 'period', 'source', 'offset', 'timeframe', 'settings',
+  'combineOp', 'combineIndicator', 'combinePeriod', 'combineSource', 'combineOffset', 'combineSettings',
+  'valueIndicator', 'valueIndicatorPeriod', 'valueIndicatorSource', 'valueIndicatorOffset',
+  'valueIndicatorTimeframe', 'valueIndicatorSettings',
+  'valueCombineOp', 'valueCombineIndicator', 'valueCombinePeriod', 'valueCombineSource',
+  'valueCombineOffset', 'valueCombineSettings',
+  'value', 'valueMultiplier', 'valueMultiplierMode', 'lookback', 'lookbackMode',
+])
+const MAX_PERIOD = 500
+const MAX_OFFSET = 500
+const MAX_LOOKBACK = 500
+
+// Integer field, possibly a sweep: every value must be an integer within [min, max]
+function checkIntField(rule, field, min, max) {
+  const v = rule[field]
+  if (v === undefined || v === null) return
+  const values = sweepValues(v)
+  if (values.length === 0) throw new Error('CONDITIONS_INVALID')
+  values.forEach((x) => {
+    if (typeof x !== 'number' || !Number.isInteger(x) || x < min || x > max) throw new Error('CONDITIONS_INVALID')
+  })
+}
+
+// Settings object of one indicator: flat, known keys only, numbers within the table range
+function checkSettings(settings, indicator) {
+  if (settings === undefined || settings === null) return
+  const allowed = INDICATOR_SETTINGS[indicator]
+  if (!allowed || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('CONDITIONS_INVALID')
+  for (const [key, value] of Object.entries(settings)) {
+    const rule = allowed[key]
+    if (!rule) throw new Error('CONDITIONS_INVALID')
+    const values = sweepValues(value)
+    if (values.length === 0) throw new Error('CONDITIONS_INVALID')
+    values.forEach((x) => {
+      if (typeof x !== 'number' || !Number.isFinite(x) || x < rule.min || x > rule.max) throw new Error('CONDITIONS_INVALID')
+      if (rule.int && !Number.isInteger(x)) throw new Error('CONDITIONS_INVALID')
+    })
+  }
+}
+
 function validateConditions(conditions) {
   if (!conditions || typeof conditions !== 'object') throw new Error('CONDITIONS_INVALID')
   if (!Array.isArray(conditions.entry)) throw new Error('CONDITIONS_INVALID')
@@ -81,6 +124,11 @@ function validateConditions(conditions) {
   // Structural fields (never sweepable): indicator, operator, valueIndicator.
   // Sweepable fields: period, source, valueIndicatorSource, valueMultiplier, value.
   const validateRule = (rule) => {
+    if (!rule || typeof rule !== 'object' || Array.isArray(rule)) throw new Error('CONDITIONS_INVALID')
+    for (const key of Object.keys(rule)) {
+      if (!RULE_KEYS.has(key)) throw new Error('CONDITIONS_INVALID')
+    }
+
     if (isSweepMarker(rule.indicator) || isSweepMarker(rule.operator) || isSweepMarker(rule.valueIndicator))
       throw new Error('CONDITIONS_INVALID')
 
@@ -92,12 +140,7 @@ function validateConditions(conditions) {
     if (!rule.indicator || !validIndicators.includes(rule.indicator)) throw new Error('CONDITIONS_INVALID')
     if (!rule.operator || !validOperators.includes(rule.operator)) throw new Error('CONDITIONS_INVALID')
 
-    if (rule.period !== undefined && rule.period !== null) {
-      sweepValues(rule.period).forEach(p => {
-        const n = parseInt(p)
-        if (isNaN(n) || n < 1 || n > 500) throw new Error('CONDITIONS_INVALID')
-      })
-    }
+    checkIntField(rule, 'period', 1, MAX_PERIOD)
 
     // Rule timeframes end up in cache directory names: whitelist only
     for (const field of ['timeframe', 'valueIndicatorTimeframe']) {
@@ -125,14 +168,57 @@ function validateConditions(conditions) {
       }
       if (rule.valueMultiplier !== undefined && rule.valueMultiplier !== null) {
         sweepValues(rule.valueMultiplier).forEach(m => {
-          const v = parseFloat(m)
-          if (isNaN(v) || v <= 0) throw new Error('CONDITIONS_INVALID')
+          if (typeof m !== 'number' || !Number.isFinite(m) || m <= 0) throw new Error('CONDITIONS_INVALID')
         })
       }
     } else {
       if (rule.value === undefined || rule.value === null) throw new Error('CONDITIONS_INVALID')
-      if (sweepValues(rule.value).length === 0) throw new Error('CONDITIONS_INVALID')
+      const values = sweepValues(rule.value)
+      if (values.length === 0 || !values.every(x => typeof x === 'number' && Number.isFinite(x))) {
+        throw new Error('CONDITIONS_INVALID')
+      }
     }
+    for (const field of ['offset', 'combineOffset', 'valueIndicatorOffset', 'valueCombineOffset']) {
+      checkIntField(rule, field, 0, MAX_OFFSET)
+    }
+    for (const field of ['combinePeriod', 'valueIndicatorPeriod', 'valueCombinePeriod']) {
+      checkIntField(rule, field, 1, MAX_PERIOD)
+    }
+    checkIntField(rule, 'lookback', 1, MAX_LOOKBACK)
+    if (rule.lookbackMode !== undefined && rule.lookbackMode !== null) {
+      sweepValues(rule.lookbackMode).forEach(m => {
+        if (m !== 'all' && m !== 'any') throw new Error('CONDITIONS_INVALID')
+      })
+    }
+    if (rule.valueMultiplierMode !== undefined && rule.valueMultiplierMode !== null) {
+      if (typeof rule.valueMultiplierMode !== 'string' || rule.valueMultiplierMode.length > 16) {
+        throw new Error('CONDITIONS_INVALID')
+      }
+    }
+
+    // Combine side: operator, indicator and source must be consistent
+    for (const [op, ind, src] of [
+      ['combineOp', 'combineIndicator', 'combineSource'],
+      ['valueCombineOp', 'valueCombineIndicator', 'valueCombineSource'],
+    ]) {
+      if (rule[op] === undefined || rule[op] === null) continue
+      if (!['+', '-', '*', '/'].includes(rule[op]) || !validIndicators.includes(rule[ind])) {
+        throw new Error('CONDITIONS_INVALID')
+      }
+      if (rule[src] !== undefined && rule[src] !== null) {
+        if (!indicatorsWithSources.includes(rule[ind])) throw new Error('CONDITIONS_INVALID')
+        sweepValues(rule[src]).forEach(s => {
+          if (!validSources.includes(s)) throw new Error('CONDITIONS_INVALID')
+        })
+      }
+    }
+
+    // Settings belong to the indicator of their own side
+    checkSettings(rule.settings, rule.indicator)
+    checkSettings(rule.combineSettings, rule.combineIndicator)
+    checkSettings(rule.valueIndicatorSettings, rule.valueIndicator)
+    checkSettings(rule.valueCombineSettings, rule.valueCombineIndicator)
+
     return true
   }
 
@@ -378,4 +464,5 @@ async function purgeSoftDeletedStrategies() {
 module.exports = {
   listStrategies, listDeletedStrategies, getStrategy, createStrategy, updateStrategy, cloneStrategy, cloneFromSnapshot,
   deleteStrategy, restoreStrategy, purgeSoftDeletedStrategies,
+  validateStrategy,
 }

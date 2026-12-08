@@ -85,7 +85,7 @@ document.getElementById('changeEmailBtn').addEventListener('click', async () => 
   btn.classList.add('is-loading')
   btn.setAttribute('aria-busy', 'true')
   try {
-    await api('/auth/change-email', { method: 'POST', body: { currentPassword, newEmail } })
+    await api('/auth/change-email', { method: 'POST', body: { currentPassword, newEmail, lang: window.i18nCurrentLang() } })
     toast(t('account.email_change_success'), 'success')
     newEmailEl.value = ''
     passwordEl.value = ''

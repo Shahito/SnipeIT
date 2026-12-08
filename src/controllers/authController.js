@@ -112,11 +112,11 @@ async function changePasswordController(req, res) {
 
 async function changeEmailController(req, res) {
   try {
-    const { currentPassword, newEmail } = req.body
+    const { currentPassword, newEmail, lang } = req.body
     if (!currentPassword || !newEmail)
       return res.status(400).json({ error: 'MISSING_FIELDS' })
 
-    await changeEmail(req.user.id, currentPassword, newEmail)
+    await changeEmail(req.user.id, currentPassword, newEmail, resolveLang(lang))
     res.json({ success: true })
   } catch (e) {
     if (e.message === 'VERIFICATION_COOLDOWN_ACTIVE') {

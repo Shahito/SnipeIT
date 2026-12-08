@@ -23,7 +23,12 @@ const path = require('path')
 
 const CACHE_DIR = process.env.CANDLE_CACHE_DIR || path.join(__dirname, '..', '..', 'cache', 'candles')
 const ACCESS_MARKER = '.last_access'
+const COVERAGE_FILE = 'coverage.json'
 const DEFAULT_MAX_AGE_MS = (Number(process.env.CANDLE_CACHE_MAX_AGE_DAYS) || 30) * 24 * 60 * 60 * 1000
+
+// Largest download (in candles) used to extend the cached range. Above it, a new range is started.
+// Stays under the fetchKlines cap (150 batches of 1000), which would truncate the middle otherwise.
+const MAX_FILL_CANDLES = 140_000
 
 // Path segments must be plain names: no separators, no leading dot ("." and "..")
 const SAFE_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/
@@ -38,6 +43,13 @@ function cacheDir(exchange, pair, timeframe) {
 
 function yearFile(dir, year) {
     return path.join(dir, `${year}.json`)
+}
+
+// Write to a temp file then rename, so a reader never sees a half written file
+function writeFileAtomic(file, content) {
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+    fs.writeFileSync(tmp, content)
+    fs.renameSync(tmp, file)
 }
 
 // Last-access tracking (drives cleanupStaleCandleCache)
@@ -145,12 +157,12 @@ function loadYear(dir, year) {
 
 function saveYear(dir, year, rows) {
     fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(yearFile(dir, year), JSON.stringify(rows))
+    writeFileAtomic(yearFile(dir, year), JSON.stringify(rows))
 }
 
-// Load every cached row whose time (sec) falls within [startMs, endMs]
+// Load every cached row whose time (ms) falls within [startMs, endMs]
 function loadRange(dir, startMs, endMs) {
-    if (!fs.existsSync(dir)) return []
+    if (!fs.existsSync(dir) || startMs > endMs) return []
     const startYear = new Date(startMs).getUTCFullYear()
     const endYear = new Date(endMs).getUTCFullYear()
 
@@ -182,6 +194,38 @@ function saveRows(dir, rows) {
     }
 }
 
+// The cached range is one contiguous interval [from, to] (candle open times, ms).
+// Rows on disk outside of it are ignored, they may be stale leftovers of an older range.
+function loadCoverage(dir) {
+    try {
+        const c = JSON.parse(fs.readFileSync(path.join(dir, COVERAGE_FILE), 'utf8'))
+        if (Number.isFinite(c.from) && Number.isFinite(c.to) && c.from <= c.to) return c
+    } catch { /* no coverage yet, or unreadable: treated as empty */ }
+    return null
+}
+
+function saveCoverage(dir, from, to) {
+    fs.mkdirSync(dir, { recursive: true })
+    writeFileAtomic(path.join(dir, COVERAGE_FILE), JSON.stringify({ from, to }))
+}
+
+// One request at a time per directory: read, fetch and write must not interleave
+const dirLocks = new Map()
+async function withDirLock(dir, fn) {
+    const previous = dirLocks.get(dir) || Promise.resolve()
+    let release
+    const gate = new Promise((resolve) => { release = resolve })
+    const chain = previous.then(() => gate)
+    dirLocks.set(dir, chain)
+    await previous
+    try {
+        return await fn()
+    } finally {
+        release()
+        if (dirLocks.get(dir) === chain) dirLocks.delete(dir)
+    }
+}
+
 /**
  * Returns raw kline-shaped rows ([openTimeMs, open, high, low, close, volume, ...])
  * for [startMs, endMs], using the disk cache and only fetching the missing
@@ -193,46 +237,63 @@ function saveRows(dir, rows) {
 async function getCachedKlines({ exchange, symbol, pair, timeframe, tfMs, startMs, endMs, fetchFn }) {
     const dir = cacheDir(exchange, pair, timeframe)
     touchAccess(dir) // mark this pair/timeframe as "seen" - keeps it alive for cleanupStaleCandleCache
-    const cached = loadRange(dir, startMs, endMs)
+    return withDirLock(dir, () => readThroughCache({ dir, symbol, timeframe, tfMs, startMs, endMs, fetchFn }))
+}
 
+async function readThroughCache({ dir, symbol, timeframe, tfMs, startMs, endMs, fetchFn }) {
     const now = Date.now()
-    // The candle currently forming is never considered "closed" - never trust
-    // cache for it, always re-fetch live.
+    // The candle currently forming is never considered "closed" and is never persisted
     const lastClosedBoundary = now - (now % tfMs)
+    const isClosed = (r) => r[0] + tfMs <= lastClosedBoundary
+    const wantedEnd = Math.min(endMs, lastClosedBoundary)
+    const byTime = (a, b) => a[0] - b[0]
 
-    const cachedStartMs = cached.length ? cached[0][0] : null
-    const cachedEndMs = cached.length ? cached[cached.length - 1][0] : null
-
-    const fetchedChunks = []
-
-    if (cachedStartMs === null) {
-        // Nothing cached in range at all: one single fetch for the whole span.
-        fetchedChunks.push(await fetchFn(symbol, timeframe, startMs, endMs))
-    } else {
-        const needBefore = startMs < cachedStartMs
-        const needAfter = cachedEndMs + tfMs < Math.min(endMs, lastClosedBoundary)
-
-        if (needBefore) {
-            fetchedChunks.push(await fetchFn(symbol, timeframe, startMs, cachedStartMs - 1))
-        }
-        if (needAfter) {
-            fetchedChunks.push(await fetchFn(symbol, timeframe, cachedEndMs + tfMs, endMs))
-        }
+    let coverage = loadCoverage(dir)
+    if (coverage) {
+        const before = Math.max(0, (coverage.from - startMs) / tfMs)
+        const after = Math.max(0, (wantedEnd - coverage.to) / tfMs)
+        // Too far from what we hold: start a new range instead of filling a huge hole
+        if (before > MAX_FILL_CANDLES || after > MAX_FILL_CANDLES) coverage = null
     }
 
-    const fetched = fetchedChunks.flat()
+    if (!coverage) {
+        const fetched = (await fetchFn(symbol, timeframe, startMs, endMs)).sort(byTime)
+        const closed = fetched.filter(isClosed)
+        if (closed.length) {
+            saveRows(dir, closed) // rows first, so the coverage never claims unsaved data
+            saveCoverage(dir, startMs, closed[closed.length - 1][0])
+        }
+        return fetched.filter(r => r[0] >= startMs && r[0] <= endMs)
+    }
 
-    // Merge cache + freshly fetched, dedupe by open time.
+    const cached = loadRange(dir, Math.max(startMs, coverage.from), Math.min(endMs, coverage.to))
+    const chunks = []
+    let from = coverage.from
+    let to = coverage.to
+
+    // Fetching up to the start of the cached range also fills any hole before it
+    if (startMs < coverage.from) {
+        chunks.push(await fetchFn(symbol, timeframe, startMs, coverage.from - 1))
+        from = startMs
+    }
+    // Same after it: start right at the end of the cached range
+    if (coverage.to + tfMs < wantedEnd) {
+        const afterChunk = await fetchFn(symbol, timeframe, coverage.to + tfMs, endMs)
+        chunks.push(afterChunk)
+        const closedAfter = afterChunk.filter(isClosed).sort(byTime)
+        if (closedAfter.length) to = closedAfter[closedAfter.length - 1][0]
+    }
+
+    const fetched = chunks.flat()
+    const closedNew = fetched.filter(isClosed)
+    if (closedNew.length) saveRows(dir, closedNew)
+    if (from !== coverage.from || to !== coverage.to) saveCoverage(dir, from, to)
+
+    // Merge cache + freshly fetched, dedupe by open time
     const merged = new Map()
     for (const r of cached) merged.set(r[0], r)
     for (const r of fetched) merged.set(r[0], r)
-    const all = Array.from(merged.values()).sort((a, b) => a[0] - b[0])
-
-    // Persist only rows whose candle has actually closed.
-    const toPersist = all.filter(r => r[0] + tfMs <= lastClosedBoundary)
-    saveRows(dir, toPersist)
-
-    return all.filter(r => r[0] >= startMs && r[0] <= endMs)
+    return Array.from(merged.values()).sort(byTime).filter(r => r[0] >= startMs && r[0] <= endMs)
 }
 
 module.exports = { getCachedKlines, cacheDir, cleanupStaleCandleCache }
