@@ -156,7 +156,7 @@ The `Release worker` workflow checks that the tag matches `__version__`, builds 
 
 ```bash
 npm test                # unit tests, DSR and i18n checks
-npm run test:parity     # JS vs Python indicator parity (needs Python with numpy and pandas)
+npm run test:parity     # JS vs Python indicator parity (needs python3 on the PATH)
 ```
 
 ### Deployment notes

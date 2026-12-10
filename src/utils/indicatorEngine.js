@@ -1,4 +1,5 @@
-// JS port of python/indicators.py - must stay numerically consistent with it.
+// JS port of python/snipeit_engine/engine/indicators.py - must stay numerically consistent with it.
+// Checked by `npm run test:parity` (python/parity_export.py).
 // Used to overlay the exact indicators a strategy's conditions rely on, on top
 // of the chart candles fetched from Binance.
 

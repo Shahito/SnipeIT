@@ -207,8 +207,8 @@ document.addEventListener('header:ready', async () => {
     if (label.startsWith('ATR_')) return 'atr'
     if (label === 'PRICE' || label === 'VOLUME' || label === 'HIGH' || label === 'LOW' || label === 'OPEN') return 'skip'
     // EMA/SMA on VOLUME are in contract units, not price - can't share the main
-    // pane's price axis with the candles (see indicators.py col_tpl_src sources:
-    // VOLUME/HIGH/LOW/OPEN - only VOLUME is off the price scale).
+    // pane's price axis with the candles (only the VOLUME source is off the price scale,
+    // HIGH/LOW/OPEN are price units).
     if (/^(?:EMA|SMA)_VOLUME_/.test(label)) return 'volume'
     return 'overlay' // EMA_/SMA_ on CLOSE/HIGH/LOW/OPEN, BB_*, VWAP - all price-unit
   }

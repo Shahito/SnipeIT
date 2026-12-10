@@ -1,83 +1,121 @@
 # Adding a new technical indicator to SnipeIT
 
-SnipeIT has **two independent implementations of every indicator**:
+An indicator lives in **five places**. Two of them compute it (and must agree to the last digit), three make it usable:
 
-- `python/indicators.py` - the source of truth, used by the real backtest engine (`python/backtest.py`) and by the parity exporter (`python/parity_export.py`).
-- `src/utils/indicatorEngine.js` - a hand-written JS port, used **only** to overlay indicators on the live trade chart (`src/controllers/candleController.js` -> `public/js/trade-chart.js`). It must produce numerically identical output to the Python side, on the same candles, for the same parameters.
+| Layer | Files | Role |
+|---|---|---|
+| Python engine | `python/snipeit_engine/engine/indicators.py`, `engine/warmup.py` | **Source of truth.** The real backtest runs here, candle by candle. |
+| JS engine | `src/utils/indicatorEngine.js` | Draws indicators on the trade chart (`GET /api/jobs/:id/candles`). Never used for results. |
+| Parity check | `python/parity_export.py`, `test/indicatorParity.test.js` | Proves the two engines agree on the same candles. |
+| API | `src/services/strategyService.js`, `src/config/indicatorSettings.js` | Rejects strategies that use unknown indicators or out-of-range settings. |
+| Frontend | `public/js/indicator-config.js`, `indicator-picker.js`, `trade-chart.js`, `public/locales/*.json` | Makes it selectable, translated and (optionally) charted. |
 
-`test/indicatorParity.test.js` (`npm run test:parity`) runs both implementations against the fixed fixture `test/fixtures/candles.json` and fails if any value differs by more than `1e-6` (absolute) or `1e-9` (relative).
+Nothing fails loudly when one of them is forgotten. The usual symptoms:
 
-Beyond the two math implementations, a *usable* indicator also needs to be: registered for input validation (backend), selectable in the strategy editor (frontend), translated (i18n), and optionally drawn on the chart. None of this is handled by a single file - this guide walks through every touchpoint in order, with the exact anchors to edit.
+| Forgotten | Symptom |
+|---|---|
+| Python engine | the job ends in error: `Unknown indicator 'ROC'` |
+| Python warm-up | the first simulated candles use a not-yet-converged value (silently wrong) |
+| JS `computeColumns()` dispatch | backtest is correct, the indicator is **missing on the chart**, the parity test stays green |
+| API `validIndicators` | every strategy save using it is rejected with `CONDITIONS_INVALID` |
+| API settings table | saving a rule with `settings` is rejected with `CONDITIONS_INVALID` |
+| Frontend config | the indicator simply never shows up in the editor |
 
-The *only* JS indicator implementation that matters is `src/utils/indicatorEngine.js` - it's the one used by `candleController.js` (mounted via `routes/job.js` as `GET /api/jobs/:id/candles`), and the one `indicatorParity.test.js` checks against Python.
+The worked example throughout is **ROC** (Rate of Change): period-based, one output column, no `source`, no settings. Variants (source, settings, several outputs) are called out where they differ.
 
 ## 0. Pick your identifiers
 
-Decide, up front, for the whole feature:
+- **Indicator key**: `UPPER_SNAKE_CASE`, e.g. `ROC`. This exact string is used in the strategy `conditions` JSON, in the Python engine, in the JS engine, in the API whitelist and in the frontend arrays. It must match byte for byte everywhere.
+- **Column name** (JS engine and parity only): `RSI_14`, `EMA_VOLUME_20`, `MACD_signal_12_26_9`, `BB_UPPER_20`, `VWAP`. The Python engine has no column names: it reads values by `IndicatorKey(name, period, source, settings)`. The column name is what the JS engine puts in the `/candles` response and what the parity test compares.
+- **Shape**: one output (`RSI`) or several outputs sharing one calculation (`MACD`, `MACD_SIGNAL`, `MACD_HIST` are three indicator keys over one core).
+- **Defaults**: the default period must be the same in four places (class default and `make_indicator` in Python, `REGISTRY` in JS, `INDICATOR_DEFAULT_PERIOD` in the frontend).
 
-- **Indicator key**: an `UPPER_SNAKE_CASE` id, e.g. `ROC`. This exact string is used verbatim in both `REGISTRY` dicts, in strategy `conditions` JSON, and in every frontend array below. It must match byte-for-byte everywhere.
-- **Column name template**: the name of the computed column, following the existing convention - `RSI_14`, `EMA_VOLUME_20`, `MACD_signal_12_26_9`, `BB_UPPER_20`, `VWAP` (no period). This is what `column_name()` / `columnName()` must produce identically on both sides, since it's the "wire format" column name used in JSON responses, condition evaluation, and chart labels.
-- **Shape**: single-column (`pd.Series` / a plain array) like `RSI`, or multi-column (`pd.DataFrame` / several named arrays) like `MACD` or `BB_UPPER`/`BB_MID`/`BB_LOWER` (three *separate indicator keys* that share one calculation).
+## 1. Python engine - `python/snipeit_engine/engine/indicators.py`
 
-The worked example used throughout this guide is **ROC** (Rate of Change, period-based, single column, no `source` support) - simple enough to show every mandatory step without the extra complexity of a multi-column or `source`-aware indicator (those variants are called out separately where they differ).
+Every indicator is a small state machine: `update(candle) -> float | None`, called **exactly once per closed candle, in order**. Keep the state you need (a `deque`, a running average) and never re-scan history.
 
-## 1. Python - `python/indicators.py` (source of truth)
-
-1. Write `compute_<name>(df: pd.DataFrame, **kwargs) -> pd.Series` (or `-> pd.DataFrame` for multi-column). Keep it a pure function of `df` and its kwargs - this is what `compute_all()` and `parity_export.py` call directly.
-
-   ```python
-   def compute_roc(df: pd.DataFrame, period: int = 10) -> pd.Series:
-       prev = df["close"].shift(period)
-       return ((df["close"] - prev) / prev.replace(0, np.nan) * 100).rename(f"ROC_{period}")
-   ```
-
-2. Register it in `REGISTRY`:
+1. Write the class. `None` means "not enough history yet".
 
    ```python
-   "ROC": {
-       "fn":      compute_roc,
-       "periods": [9, 10, 12],   # informational only - see note below
-       "params":  {"period": 10},
-       "col_tpl": "ROC_{period}",
-   },
+   class Roc(Indicator):
+       """Rate of change in percent over `period` candles."""
+
+       def __init__(self, period: int = 10):
+           self.period = period
+           self._closes: deque = deque(maxlen=period + 1)
+
+       def update(self, candle: Candle) -> float | None:
+           self._closes.append(candle.close)
+           if len(self._closes) <= self.period:
+               return None
+           prev = self._closes[0]
+           return None if prev == 0 else (candle.close - prev) / prev * 100
    ```
 
-   - `params` must contain the **default** value for every kwarg your function takes besides `df`.
-   - `col_tpl` is a `str.format()` template; `column_name()` fills in `period` (and, for `extra_params` indicators, the extra kwargs - see MACD below).
-   - `periods` is not read anywhere in the code. It exists purely as documentation of "sensible values", for a possible future dropdown of common periods, and has no functional effect.
+2. Register it in **two places** (there is no registry dict, names are matched in code):
 
-3. **If your indicator takes a `source`** (like `EMA`/`SMA` computed on volume): add `"col_tpl_src": "ROC_{source}_{period}"` (a plain `str.format()` template, see `EMA`'s `"EMA_{source}_{period}"`) and `"sources": [...]` to the registry entry. `SOURCE_SERIES` at the top of the file already maps `CLOSE/VOLUME/HIGH/LOW/OPEN` to DataFrame columns - you won't need to touch it unless you're adding a genuinely new source type.
+   - `make_indicator()`:
+     ```python
+     if key.name == "ROC":
+         return Roc(key.period or 10)
+     ```
+   - `_build_core()`, in the first `if` that lists the single-output indicators:
+     ```python
+     if name in ("RSI", "EMA", "SMA", "ATR", "ROC", "VWAP") or name in SOURCE_FIELD:
+     ```
 
-4. **If your indicator takes extra params beyond period/source** (like `MACD`'s `fast`/`slow`/`signal`): add `"extra_params": {...}` with defaults. `column_name()` merges `extra_params` with any per-condition `settings` override automatically - no extra code needed there.
+3. **If it takes a `source`** (like `EMA` on volume): accept `source` in `__init__` and read values with `_source_value(candle, self.source)`. `SOURCE_FIELD` already maps `CLOSE`, `VOLUME`, `HIGH`, `LOW`, `OPEN`.
 
-5. **If your function returns a DataFrame** (multiple output columns, like `compute_macd` or `compute_bollinger`): register **one REGISTRY entry per output column** (e.g. `MACD`, `MACD_SIGNAL`, `MACD_HIST` all point at the same `compute_macd` function, with different `col_tpl`s), then:
-   - add every one of those keys to `MULTI_COL`,
-   - add the "secondary" keys to `SHARED_CALC`, pointing at a shared calc-key string (see how `MACD_SIGNAL`/`MACD_HIST` both map to `"MACD"`, and `BB_UPPER`/`BB_LOWER` to `"BB"`). This makes `compute_all()` run the expensive calculation once instead of once per sub-column.
+4. **If it takes settings** beyond period and source (like Bollinger's `std_dev`): read them in `_build_core` from the `settings` dict, with a default:
+   ```python
+   core = Bollinger(ind_key.period or 20, settings.get("std_dev", 2.0))
+   ```
+   Then register the setting in the API table (section 5) and in the frontend (section 6). The key name (`std_dev`) must be identical in the three places.
 
-6. **You do not need to touch** `column_name()`, `resolve_value()`, `extract_needed()`, or `compute_all()` - they're fully generic over `REGISTRY`/`MULTI_COL`/`SHARED_CALC`.
+5. **If it has several outputs** (like MACD): write a core class with a single `update(candle) -> None` that sets one attribute per output, then:
+   - add each output name to `GROUP_OF`, mapped to one group name (`"BB_UPPER": "BB"`, `"BB_MID": "BB"`, ...);
+   - add a branch in `_build_core` that builds the core and the `outputs` mapping (`{"BB_MID": "mid", ...}`).
+   `IndicatorManager` then advances the core once per candle however many outputs a strategy references.
 
-## 2. JS port - `src/utils/indicatorEngine.js`
+6. Nothing else in the engine needs to change: rules, comparisons, offsets, lookback and higher-timeframe handling are generic over indicator names (`engine/conditions.py` builds an `IndicatorKey` from the rule and asks the manager for its value).
 
-This file is a parallel, independently-written implementation - not a transpile of the Python one - so every piece below has to be added by hand, mirroring Python's semantics exactly, not just matching its output on the test fixture.
+### Warm-up - `python/snipeit_engine/engine/warmup.py`
 
-1. Mirror the registry entry in `REGISTRY` (used here only for column naming / warmup, the math lives separately):
+Indicators need history before the first simulated candle so they have converged. `indicator_warmup(name, period, settings)` returns how many candles to pre-feed:
 
+- plain rolling window (SMA, Bollinger, VWAP, raw prices, ROC): `2 * period`, the default branch, nothing to do;
+- standard EMA (`alpha = 2 / (period + 1)`): `4 * period` (`_EMA_FACTOR`), add a branch for your name next to `EMA`;
+- **Wilder smoothing** (`alpha = 1 / period`, converges much slower): `8 * period` (`_WILDER_FACTOR`), add the name to `_WILDER_INDICATORS` **and** to `_DEFAULT_PERIOD`;
+- several stacked smoothings (MACD, Stoch RSI): add a branch that sums the stacked windows.
+
+Underestimating this does not crash anything: it silently gives wrong values on the first candles.
+
+### Python test - `python/tests/test_indicators_parity.py`
+
+This script compares the engine to plain pandas formulas, candle by candle. Add a reference function (`ref_roc`), an entry in `ref`, the `IndicatorKey` in `keys` and its name in `ref_name_for_key`. Run it with the project's environment (it needs numpy and pandas):
+
+```bash
+python3 python/tests/test_indicators_parity.py
+```
+
+## 2. JS engine - `src/utils/indicatorEngine.js`
+
+An independent, hand-written port, vectorized over arrays. It is **not** a transpile of the Python code, so mirror the semantics, not just the output on the fixture.
+
+1. `REGISTRY` (naming and defaults only, the math is separate):
    ```js
    ROC: { params: { period: 10 } },
    ```
+   Add `sources: [...]` if it takes a source, `extra: { ... }` with defaults if it takes settings (see `MACD`).
 
-Add `sources: [...]` if it takes a source, matching step 1.3 above.
+2. `FIXED_MINIMUMS`: only if its warm-up is a fixed number of candles regardless of period (like `MACD`).
 
-2. **If it needs non-default warmup** (see §4 below for what "default" means), add it to `FIXED_MINIMUMS` the same way `MACD`/`VWAP`/`PRICE`/`VOLUME` are.
-
-3. Add a case to `columnName()`'s `switch`, producing **exactly** the same string as Python's `column_name()`:
-
+3. `columnName()`: a `case` returning exactly the column name used by the parity test:
    ```js
    case "ROC": return `ROC_${p}`
    ```
 
-4. Write the math function. Reuse the existing primitives (`ewm`, `rollingMean`, `rollingStd`) wherever the pandas operation matches one of them - don't hand-roll a window loop that's "close enough".
-
+4. The math function. Reuse the existing primitives (`ewm`, `rollingMean`, `rollingStd`) when the Python side uses the matching operation.
    ```js
    function computeROC(close, period) {
      const n = close.length
@@ -90,203 +128,172 @@ Add `sources: [...]` if it takes a source, matching step 1.3 above.
      return out
    }
    ```
+   Careful with `ewm()` and `NaN` in the middle of a series: the JS helper keeps its state and resumes, pandas carries the last value through the gap and decays its weight, so the two disagree after an internal gap (not after a leading one).
 
-Note on `ewm()`: on a `NaN` input the JS helper outputs `NaN` for that index and keeps its running state, then resumes from the last valid value. Pandas' `.ewm(adjust=False)` instead carries the last value through the gap and decays the old weight over the missing positions, so the values after the gap differ too (alpha 0.5 on `[1, 2, 3, NaN, NaN, 6, 7]` gives `5.53, 6.27` in pandas vs `4.13, 5.56` in JS). The two disagree only when a series has `NaN`s in the middle, not just a leading gap. If your input series can have internal gaps, account for this difference explicitly rather than assuming the two implementations match.
-
-5. **Wire it into the actual dispatcher - `computeColumns()`.** This is the step the automated parity test *cannot* catch (see §5) and is the single easiest thing to forget:
-
+5. **Wire it into `computeColumns()`** (the step the parity test cannot catch):
    ```js
    case "ROC": columns[col] = computeROC(ohlcv.close, p); break
    ```
+   For several outputs, add an `if ([...].includes(indicator))` block modelled on `MACD`, `BB_*` or `STOCH_RSI_*`, with its own cache key so the shared calculation runs once.
 
-For a multi-column indicator, add a dedicated `if ([...].includes(indicator))` block instead (modelled on the existing `MACD` / `BB_*` / `STOCH_RSI_*` blocks), with its own `cache` key so the shared calculation only runs once.
+6. Export the function in `module.exports` (the parity test imports it).
 
-6. Export the new function in the `module.exports` block at the bottom - the parity test imports functions directly from here.
+Naming quirk: the raw close price is `CLOSE` in Python, the API and the frontend, but `PRICE` in this JS file. It has no visible effect because raw prices are never drawn (`kindOf()` returns `'skip'`). For a **new** raw source, use the same key everywhere.
 
-## 3. Parity test wiring
+## 3. Parity check
 
-1. `test/indicatorParity.test.js`: call the new JS function directly and add it to `results`:
-
+1. `python/parity_export.py`: add one entry to `COLUMNS` (column name to `IndicatorKey`):
+   ```python
+   "ROC_10": IndicatorKey("ROC", 10),
+   ```
+2. `test/indicatorParity.test.js`: compute the same column with the JS function:
    ```js
    results['ROC_10'] = toNullArr(engine.computeROC(close_, 10))
    ```
-
-2. `python/parity_export.py`: add a matching case so the Python side computes the same column on the same fixture:
-
-   ```python
-   CASES = [
-       ...,
-       ("ROC", {"period": 10}),
-   ]
-   FN = {
-       ...,
-       "ROC": ind.compute_roc,
-   }
-   ```
-
-3. Run it:
-
+3. Run:
    ```bash
    npm run test:parity
    ```
+   Expect `JS/Python parity OK - N columns`, with N one higher. The test fails if any value differs by more than `1e-6` absolute or `1e-9` relative, on `test/fixtures/candles.json`.
 
-It should print `✅ JS/Python parity OK - N columns, ...` with `N` incremented by one (or more, for multi-column indicators).
+`parity_export.py` only imports the pure-Python part of the engine, so this test needs `python3` 3.10+ on the `PATH`, not numpy or pandas.
 
-This script shells out to a plain `python3` on `PATH` (see `execFileSync('python3', ...)` in `test/indicatorParity.test.js`) - it does not activate any virtual environment itself. Run it with the project's Python environment active (the one `python/requirements.txt` was installed into), so `pandas`/`numpy` are present and at the versions the rest of the project uses. A different `python3` on `PATH` - missing dependencies, or a different `pandas`/`numpy` version - can make the test fail to run at all, or pass/fail based on behavior that differs from the environment the backtest worker actually runs in.
-
-### What this test does *not* catch
-
-`indicatorParity.test.js` calls `engine.computeRSI`, `engine.computeROC`, etc. **directly** - it never goes through `computeColumns()`. That means forgetting step 2.5 above (the `computeColumns()` dispatch case) leaves the math correct, the parity test green, and the indicator **silently absent from every real `/candles` API response** - nothing in the automated suite will tell you.
-
-Verify the actual pipeline separately, e.g. with a short throwaway script:
+**What this test does not catch.** It calls `engine.computeROC` directly, never `computeColumns()`. Forgetting step 5 of section 2 leaves the math correct, the test green, and the indicator missing from every real `/candles` response. Check the real pipeline with a throwaway script:
 
 ```js
 const engine = require('./src/utils/indicatorEngine')
-const ohlcv = { /* time/open/high/low/close/volume arrays */ }
-const needed = [{ indicator: 'ROC', period: 12, source: null, timeframe: null, settings: null }]
-console.log(Object.keys(engine.computeColumns(needed, ohlcv)))   // must include 'ROC_12'
+const ohlcv = { time: [1,2,3,4,5,6], open: [1,2,3,4,5,6], high: [2,3,4,5,6,7],
+                low: [0,1,2,3,4,5], close: [10,11,12,13,14,15], volume: [5,5,5,5,5,5] }
+const needed = [{ indicator: 'ROC', period: 3, source: null, timeframe: null, settings: null }]
+console.log(engine.computeColumns(needed, ohlcv))   // must contain ROC_3
 ```
 
-and the Python equivalent:
+and the Python side through the manager:
 
 ```python
-from indicators import compute_all, column_name
-out = compute_all(df, [("ROC", 12, None, None, None)])
-assert column_name("ROC", 12) in out.columns
+from snipeit_engine.engine.indicators import IndicatorKey, IndicatorManager
+key = IndicatorKey("ROC", 3)
+manager = IndicatorManager([key])
+# feed Candle objects with manager.update(candle), then read manager.value(key)
 ```
 
-Both must return the exact same column name (`ROC_12`) and the same values. The parity test does not exercise this wiring, so this check is mandatory.
+Both must give the same numbers (here `30, 27.27, 25` from the 4th candle).
 
-## 4. Warm-up sizing (both sides, independently)
+## 4. Higher timeframes - nothing to do
 
-Indicators need "warm-up" candles fetched *before* the requested start date so they've converged by the time real data begins. This is computed twice, independently, and both need to be correct:
+A rule can reference an indicator on a timeframe higher than the strategy's. The Python engine builds one `IndicatorManager` per timeframe and the JS engine merges columns with an `@timeframe` suffix. Both are generic over indicator names.
 
-- **`src/utils/indicatorEngine.js`**: `warmupCandles()` / `FIXED_MINIMUMS` - feeds the live chart's warm-up window. Default is `max(period) * 2 + 1`; override via `FIXED_MINIMUMS` only for fixed-column indicators like MACD.
+## 5. API - input validation
 
-- **`python/backtest.py`**: `_warmup_candles()` - feeds the actual backtest engine's warm-up window, and uses a *more careful* model than the JS side:
-  - plain rolling-window indicators (SMA, Bollinger, VWAP, raw CLOSE/VOLUME/HIGH/LOW/OPEN) -> `2 * period`,
-  - standard EMA -> `4 * period` (`_EMA_FACTOR`),
-  - MACD -> `4 * (slow + signal)` (two EMA convergences stack),
-  - **Wilder-smoothed indicators** (EWM with `alpha = 1/period`, which converges much slower than a standard EMA) -> `8 * period` (`_WILDER_FACTOR`). `RSI`, `ATR`, `STOCH_RSI_K`, `STOCH_RSI_D` are listed in `_WILDER_INDICATORS` for this reason; `STOCH_RSI_K`/`_D` also have their own branch (`8 * period + 3 + 3`, the two fixed smoothing windows).
+**`src/services/strategyService.js`**, in `validateConditions()`:
 
-If your new indicator uses `.ewm(alpha=1/period, adjust=False)` (Wilder-style smoothing) rather than `.ewm(span=period)` (standard EMA), **add its key to `_WILDER_INDICATORS`** - otherwise the backtest will under-warm it and produce measurably wrong values on the first simulated candles. If it's a plain rolling-window indicator (like ROC above), it falls into the default branch and needs no change.
+1. Add the key to `validIndicators`:
+   ```js
+   'ATR', 'ROC', 'VWAP', 'CLOSE', 'VOLUME', 'HIGH', 'LOW', 'OPEN',
+   ```
+2. If it takes a source, add the key to `indicatorsWithSources` (and a new source type to `validSources`, which must also exist in Python's `SOURCE_FIELD` and the JS `SOURCE_SERIES`).
 
-If it uses a standard EMA (`.ewm(span=period)`) it is **not** covered by `_WILDER_INDICATORS`: `_warmup_candles()` only applies `_EMA_FACTOR` to `indicator == "EMA"` and to MACD, so add a branch there, otherwise it falls to the default `2 * period` and is under-warmed.
+Already enforced for every indicator, nothing to add: period an integer from 1 to 500, offsets up to 500, `lookback` up to 500, at most 50 rules per strategy, unknown rule fields rejected.
 
-## 5. Higher-timeframe (HTF) support - nothing to do
-
-`extract_needed()` / `extractNeeded()`, `column_name()`-based alignment (`_merge_htf_column()` in Python, `mergeHtfColumn()` in JS), and the `@timeframe` column-suffix convention are all generic over `REGISTRY`. As long as steps 1 to 3 are done correctly, your indicator automatically works when a strategy condition references it on a higher timeframe than the strategy's base one - no indicator-specific HTF code to write.
-
-## 6. Backend input validation - `src/services/strategyService.js`
-
-**This is not documented anywhere else in the codebase and is easy to forget**, because nothing fails loudly in development - the indicator works fine in the UI, in the chart, and even in a manually-crafted API payload tested against the Python backtest directly. It only breaks when a *real* strategy save goes through the normal `/api/strategies` endpoint:
-
-`validateConditions()` hardcodes a `validIndicators` array. If your new key isn't in it, **every create/update of a strategy using it is rejected** with `CONDITIONS_INVALID`.
+**Settings: `src/config/indicatorSettings.js`.** If the indicator has settings, add one entry. It is the single place that defines the allowed keys and their range:
 
 ```js
-const validIndicators = [
-  'RSI', 'EMA', 'SMA', 'MACD', 'MACD_SIGNAL', 'MACD_HIST',
-  'STOCH_RSI_K', 'STOCH_RSI_D', 'BB_UPPER', 'BB_LOWER', 'BB_MID',
-  'ATR', 'ROC', 'VWAP', 'CLOSE', 'VOLUME', 'HIGH', 'LOW', 'OPEN',   // + ROC
-]
+const SMOOTHED_ROC = { smooth: { min: 1, max: 50, int: true } }   // illustrative
+
+const INDICATOR_SETTINGS = {
+  ...,
+  ROC: SMOOTHED_ROC,
+}
 ```
 
-If it takes a `source`, also add its key to `indicatorsWithSources` in the same function.
+This table drives both the rule validation (unknown keys, non-numbers, values out of range and non-integers are rejected) and the sweep key whitelist, so a setting can be swept with no further change. A setting key not in the table is refused, both in a plain strategy and in a sweep.
 
-`rule.settings` (the dict carrying extra params like MACD's fast/slow/signal) is not validated server-side: bounds only exist client-side, via `INDICATOR_EXTRA_PARAMS`' `min`/`max`. If your indicator adds `extra_params`, its value range is enforced only by the frontend.
+**Unit test.** Add a case to `test/unit/strategyValidation.test.js` (a rule using the indicator is accepted, a bad setting is refused) and run `npm test`.
 
-## 7. Frontend - making it selectable in the strategy editor
+## 6. Frontend - making it selectable
 
-All of `condition-renderer.js`, `condition-settings.js`, `strategy-form.js` and `sweep-labels.js` are **data-driven** off the constants in `public/js/indicator-config.js` - you only need to touch the config, never their logic.
+`condition-renderer.js`, `condition-settings.js`, `strategy-form.js` and `sweep-labels.js` are data driven. Only touch the config.
 
 **`public/js/indicator-config.js`:**
 
-1. `INDICATORS` - add the string id.
-2. `INDICATORS_WITH_PERIOD` - if it takes a period.
-3. `INDICATOR_DEFAULT_PERIOD` - must match Python's `REGISTRY[...]["params"]["period"]` exactly (step 1.2).
-4. `INDICATORS_WITH_SOURCES` - if it supports a `source`.
-5. `INDICATOR_EXTRA_PARAMS` - if it has extra params beyond period/source. The object's `key`s must match Python's `extra_params` dict keys exactly - they travel as-is inside the condition's `settings` field.
-6. `INDICATORS_NO_COMBINE` - only if "combine with another indicator" should be disallowed for it (this is used for oscillator-only indicators like `RSI`, `STOCH_RSI_K`/`_D`, where combining with a price-scale indicator wouldn't make sense).
+1. `INDICATORS`: add the id.
+2. `INDICATORS_WITH_PERIOD`: if it takes a period.
+3. `INDICATOR_DEFAULT_PERIOD`: must equal the Python and JS default.
+4. `INDICATORS_WITH_SOURCES`: if it takes a source.
+5. `INDICATOR_EXTRA_PARAMS`: if it has settings. The `key`s must equal the Python `settings.get(...)` keys and the API table keys, and `min`/`max` should mirror the API table (the API is the one that enforces them).
+6. `INDICATORS_NO_COMBINE`: only to forbid "combine with another indicator" (oscillators such as `RSI`).
 
 ```js
 const INDICATORS = [..., 'ATR', 'ROC', 'VWAP', ...]
 const INDICATOR_DEFAULT_PERIOD = { ..., ATR: 14, ROC: 10 }
 ```
 
-**`public/js/indicator-picker.js`:**
+**`public/js/indicator-picker.js`:** add an entry to the right category in `window.INDICATOR_CATEGORIES` (`momentum`, `trend`, `volatility`, `price_volume`), or a new category:
 
-7. Add an entry to the right category in `window.INDICATOR_CATEGORIES` (`momentum` / `trend` / `volatility` / `price_volume`), or create a new category object if none fits:
+```js
+{ value: 'ROC', labelKey: 'picker.ind.roc' },
+```
 
-   ```js
-   { value: 'ROC', labelKey: 'picker.ind.roc' },
-   ```
+## 7. i18n - `public/locales/en.json` and `fr.json`
 
-## 8. i18n - `public/locales/en.json` and `public/locales/fr.json`
-
-Add `"picker.ind.<name>": "<Display name>"` to **both** files, at the **same position** (key order, not just key set, is enforced):
+Add `"picker.ind.<name>"` to **both** files, at the **same position** (key order is checked, not only the key set):
 
 ```json
 "picker.ind.stoch_rsi_d": "Stochastic RSI %D",
 "picker.ind.roc": "Rate of Change",
 ```
 
-If you added extra params (`INDICATOR_EXTRA_PARAMS`), their `labelKey`s need matching entries too (reuse the `settings.macd.*` group's pattern if it fits, or add a new one).
-
-Then run:
+New settings need their `labelKey`s too (reuse the `settings.macd.*` pattern). Then:
 
 ```bash
-npm run test:i18n   # = test:i18n-sync + test:i18n-keys
+npm run test:i18n
 ```
 
-- `test:i18n-sync` fails if a key exists in one locale file but not the other, or if the two files' key order diverges.
-- `test:i18n-keys` fails if code references a key that's declared in neither locale file (a `labelKey: '...'` in a JS config object counts as "used", so the picker entry from step 7 is itself enough to make this test require the translation - you don't need both to exist "just in case", but if you add the config entry without the translation, this test will fail).
+`test:i18n-sync` fails when a key is missing in one file or the order differs. `test:i18n-keys` fails when code uses a key declared in neither file (a `labelKey` in a config object counts as used).
 
-## 9. Chart display - `public/js/trade-chart.js` (optional, but usually wanted)
+## 8. Chart display - `public/js/trade-chart.js` (optional)
 
-Being added to `INDICATORS` makes the indicator usable inside strategy conditions and the backtest engine. **It does not make it appear on the trade chart** - that's a separate, optional step, driven by column-name prefix matching (not a registry):
+Being in `INDICATORS` makes the indicator usable in conditions and backtests. It does **not** draw it on the chart: that is a separate step, driven by column-name prefixes.
 
-1. `kindOf(label)` - classify your column-name prefix into a pane:
-   - `'overlay'` - price-scale, shares the main candle pane (EMA/SMA on price, Bollinger Bands, VWAP, etc.) - **this is the default** if no branch matches, so a plain overlay indicator needs no new branch at all;
-   - `'oscillator'` - shares the existing RSI/StochRSI 0-100ish pane;
-   - `'macd'` - gets its own pane per MACD family (grouped by fast/slow/signal, see `macdFamilyKey`);
-   - `'atr'` - dedicated ATR pane;
-   - `'volume'` - contract-unit pane (used for EMA/SMA computed on the `VOLUME` source, since they're off the price scale);
-   - `'skip'` - don't plot at all (used for raw `PRICE`/`VOLUME`/`HIGH`/ `LOW`/`OPEN`, which would just duplicate the candlesticks).
+1. `kindOf(label)` decides the pane:
+   - `'overlay'`: price scale, shares the candle pane (EMA/SMA on price, Bollinger, VWAP). **The default**, so a price-unit indicator needs no change;
+   - `'oscillator'`: the shared 0 to 100 pane (RSI, Stoch RSI);
+   - `'macd'`: one pane per MACD family; `'atr'`: dedicated ATR pane;
+   - `'volume'`: contract-unit pane (EMA/SMA on volume);
+   - `'skip'`: not drawn (raw `PRICE`/`VOLUME`/`HIGH`/`LOW`/`OPEN`).
 
-ROC, for example, is unit-less (a percentage, not a price). To give it its own pane instead of `'overlay'`, add a branch:
-
+   ROC is a percentage, not a price, so as an `'overlay'` it would be drawn on the wrong scale. Give it its own pane:
    ```js
    if (label.startsWith('ROC_')) return 'roc'
    ```
+   plus a matching `paneEntries.push({ ... kind: 'roc' ... })` block (copy the `atr` one, the simplest) and the `chart.pane.roc` / `chart.unit.roc` i18n keys.
 
-and a matching `paneEntries.push({...kind: 'roc'...})` block (model it on the `atr` block - the simplest existing one), plus a `chart.pane.roc` / `chart.unit.roc` i18n key (step 8) for its toggle label.
-
-2. `shortLabel(rawLabel)` - add a case for a human-friendly legend name (optional: falling back to the raw column name still works, just less polished):
-
+2. `shortLabel(rawLabel)`: a friendly legend name, optional.
    ```js
    if (base.startsWith('ROC_')) return `ROC ${base.slice(4)}` + suffix
    ```
 
-Skipping this whole section only means the indicator works inside strategy conditions and backtests but is never drawn on the chart.
+## 9. Checklist
 
-## 10. Final checklist
-
-1. `python/indicators.py` - `compute_<name>()` + `REGISTRY` entry (+ `MULTI_COL`/`SHARED_CALC` if multi-column)
-2. `src/utils/indicatorEngine.js` - `REGISTRY` entry, `columnName()` case, `compute<Name>()`, **`computeColumns()` dispatch case**, export
-3. `test/indicatorParity.test.js` - call the new JS function, add to `results`
-4. `python/parity_export.py` - add to `CASES` + `FN`
-5. `python/backtest.py` - add to `_WILDER_INDICATORS` if EWM/Wilder-smoothed
-6. `src/services/strategyService.js` - add to `validIndicators` (+ `indicatorsWithSources` if applicable)
-7. `public/js/indicator-config.js` - `INDICATORS` (+ `*_WITH_PERIOD`/`*_WITH_SOURCES`/`*_DEFAULT_PERIOD`/`EXTRA_PARAMS`/`NO_COMBINE` as applicable)
-8. `public/js/indicator-picker.js` - entry in `INDICATOR_CATEGORIES`
-9. `public/locales/en.json` + `fr.json` - `picker.ind.<name>` (same position in both)
-10. `public/js/trade-chart.js` - `kindOf()` + `shortLabel()` (only if it should be charted)
+1. `python/snipeit_engine/engine/indicators.py`: class, `make_indicator()`, `_build_core()` (+ `GROUP_OF` for several outputs)
+2. `python/snipeit_engine/engine/warmup.py`: `_WILDER_INDICATORS` / `_DEFAULT_PERIOD` / branch, if not a plain rolling window
+3. `python/tests/test_indicators_parity.py`: reference formula, key, name mapping
+4. `src/utils/indicatorEngine.js`: `REGISTRY`, `columnName()`, `compute<Name>()`, **`computeColumns()` case**, export
+5. `python/parity_export.py`: entry in `COLUMNS`
+6. `test/indicatorParity.test.js`: `results[...]` line
+7. `src/services/strategyService.js`: `validIndicators` (+ `indicatorsWithSources`)
+8. `src/config/indicatorSettings.js`: entry, only if it has settings
+9. `test/unit/strategyValidation.test.js`: a case for the new indicator
+10. `public/js/indicator-config.js`: `INDICATORS` (+ period, sources, default period, extra params, no-combine)
+11. `public/js/indicator-picker.js`: entry in `INDICATOR_CATEGORIES`
+12. `public/locales/en.json` + `fr.json`: `picker.ind.<name>` at the same position
+13. `public/js/trade-chart.js`: `kindOf()` + `shortLabel()`, only if it should be charted
+14. Release: a worker with the new engine must be published, then raise `MIN_WORKER_VERSION` on the server so older workers (which do not know the indicator) are refused and old cached results are not reused
 
 Verification, in order:
 
 ```bash
-npm run test:parity   # math parity, both implementations (needs the project's python3 env active)
-npm run test:i18n     # locale sync + no undeclared keys
+python3 python/tests/test_indicators_parity.py   # engine against pandas (needs numpy and pandas)
+npm run test:parity                              # JS engine against the Python engine
+npm test                                         # unit tests, DSR and i18n checks
 ```
-
-...plus the manual pipeline check from §3 (the parity test's blind spot), and ideally one real end-to-end pass: create a strategy using the new indicator in a condition through the actual UI, launch a backtest, and open its chart - no single automated test in this repo covers all ten touchpoints at once.

@@ -67,7 +67,8 @@ const INDICATOR_DEFAULT_PERIOD = {
 }
 
 // Extra numeric params beyond period/source, e.g. MACD's fast/slow/signal
-// `key` must match indicators.py's REGISTRY[x]["extra_params"] key
+// `key` must match the settings key read by the Python engine (settings.get("...")) and the
+// entry in src/config/indicatorSettings.js
 const INDICATOR_EXTRA_PARAMS = {
   MACD: [
     { key: 'fast',   labelKey: 'settings.macd.fast',   default: 12, min: 1, max: 200 },

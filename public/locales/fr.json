@@ -308,7 +308,7 @@
   "apikeys.info_title": "Comment connecter le worker ?",
   "apikeys.info_step1": "1. Crée une clé API ici et copie-la (elle ne s'affiche qu'une fois)",
   "apikeys.info_step2": "2. Dans le fichier python/.env : SNIPEIT_API_KEY=snp_xxxxx et SNIPEIT_BASE_URL=https://app.snipeit.shabox.dev",
-  "apikeys.info_step3": "3. Lance le worker : python snipeit_worker.py",
+  "apikeys.info_step3": "3. Lance le worker : python3 -m snipeit_engine.worker.snipeit_worker",
   "apikeys.empty_title": "Aucune clé API",
   "apikeys.empty_desc": "Crée une clé pour connecter ton worker Python",
   "apikeys.load_error": "Erreur de chargement",

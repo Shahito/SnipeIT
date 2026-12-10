@@ -42,9 +42,9 @@ test('basic fields', () => {
   refused({ ...valid(), endDate: '2999-01-01' }, 'DATE_RANGE_INVALID')
 })
 
-test('3m and 8h timeframes are valid', () => {
-  assert.doesNotThrow(() => validateStrategy({ ...valid(), timeframe: '3m' }))
-  assert.doesNotThrow(() => validateStrategy({ ...valid(), timeframe: '8h' }))
+test('3m and 8h timeframes are not offered', () => {
+  refused({ ...valid(), timeframe: '3m' }, 'TIMEFRAME_INVALID')
+  refused({ ...valid(), timeframe: '8h' }, 'TIMEFRAME_INVALID')
 })
 
 test('trading hours', () => {
