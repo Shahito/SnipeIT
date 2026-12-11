@@ -6,7 +6,7 @@ An indicator lives in **five places**. Two of them compute it (and must agree to
 |---|---|---|
 | Python engine | `python/snipeit_engine/engine/indicators.py`, `engine/warmup.py` | **Source of truth.** The real backtest runs here, candle by candle. |
 | JS engine | `src/utils/indicatorEngine.js` | Draws indicators on the trade chart (`GET /api/jobs/:id/candles`). Never used for results. |
-| Parity check | `python/parity_export.py`, `test/indicatorParity.test.js` | Proves the two engines agree on the same candles. |
+| Parity check | `python/tests/parity_export.py`, `test/consistency/indicatorParity.test.js` | Proves the two engines agree on the same candles. |
 | API | `src/services/strategyService.js`, `src/config/indicatorSettings.js` | Rejects strategies that use unknown indicators or out-of-range settings. |
 | Frontend | `public/js/indicator-config.js`, `indicator-picker.js`, `trade-chart.js`, `public/locales/*.json` | Makes it selectable, translated and (optionally) charted. |
 
@@ -142,21 +142,22 @@ Naming quirk: the raw close price is `CLOSE` in Python, the API and the frontend
 
 ## 3. Parity check
 
-1. `python/parity_export.py`: add one entry to `COLUMNS` (column name to `IndicatorKey`):
+1. `python/tests/parity_export.py`: add one entry to `COLUMNS` (column name to `IndicatorKey`):
    ```python
    "ROC_10": IndicatorKey("ROC", 10),
    ```
-2. `test/indicatorParity.test.js`: compute the same column with the JS function:
+2. `test/consistency/indicatorParity.test.js`: compute the same column with the JS function, in the object returned by `jsColumns()` (same column name):
    ```js
-   results['ROC_10'] = toNullArr(engine.computeROC(close_, 10))
+   ROC_10: engine.computeROC(close, 10),
    ```
 3. Run:
    ```bash
-   npm run test:parity
+   npm run test:consistency
    ```
-   Expect `JS/Python parity OK - N columns`, with N one higher. The test fails if any value differs by more than `1e-6` absolute or `1e-9` relative, on `test/fixtures/candles.json`.
+   A new `ROC_10: JS matches Python` test appears. Each column is its own test, so a failure names the column and the first mismatching candles. A value differing by more than `1e-6` absolute and `1e-9` relative fails, on `test/fixtures/candles.json`.
+   A last test fails if the Python side exports a column the JS side does not check, so forgetting step 2 is caught.
 
-`parity_export.py` only imports the pure-Python part of the engine, so this test needs `python3` 3.10+ on the `PATH`, not numpy or pandas.
+`parity_export.py` only imports the pure-Python part of the engine, so this check needs `python3` 3.10+ on the `PATH`, not numpy or pandas. Without `python3`, the parity tests are reported as skipped, not failed.
 
 **What this test does not catch.** It calls `engine.computeROC` directly, never `computeColumns()`. Forgetting step 5 of section 2 leaves the math correct, the test green, and the indicator missing from every real `/candles` response. Check the real pipeline with a throwaway script:
 
@@ -246,10 +247,10 @@ Add `"picker.ind.<name>"` to **both** files, at the **same position** (key order
 New settings need their `labelKey`s too (reuse the `settings.macd.*` pattern). Then:
 
 ```bash
-npm run test:i18n
+npm run test:consistency
 ```
 
-`test:i18n-sync` fails when a key is missing in one file or the order differs. `test:i18n-keys` fails when code uses a key declared in neither file (a `labelKey` in a config object counts as used).
+`i18nLocales` fails when a key is missing in one file, the order differs, a value is empty or the `{placeholders}` differ. `i18nKeys` fails when code uses a key declared in neither file (a `labelKey` in a config object counts as used), and when a declared key is not used anywhere.
 
 ## 8. Chart display - `public/js/trade-chart.js` (optional)
 
@@ -279,8 +280,8 @@ Being in `INDICATORS` makes the indicator usable in conditions and backtests. It
 2. `python/snipeit_engine/engine/warmup.py`: `_WILDER_INDICATORS` / `_DEFAULT_PERIOD` / branch, if not a plain rolling window
 3. `python/tests/test_indicators_parity.py`: reference formula, key, name mapping
 4. `src/utils/indicatorEngine.js`: `REGISTRY`, `columnName()`, `compute<Name>()`, **`computeColumns()` case**, export
-5. `python/parity_export.py`: entry in `COLUMNS`
-6. `test/indicatorParity.test.js`: `results[...]` line
+5. `python/tests/parity_export.py`: entry in `COLUMNS`
+6. `test/consistency/indicatorParity.test.js`: entry in `jsColumns()`
 7. `src/services/strategyService.js`: `validIndicators` (+ `indicatorsWithSources`)
 8. `src/config/indicatorSettings.js`: entry, only if it has settings
 9. `test/unit/strategyValidation.test.js`: a case for the new indicator
@@ -293,7 +294,6 @@ Being in `INDICATORS` makes the indicator usable in conditions and backtests. It
 Verification, in order:
 
 ```bash
-python3 python/tests/test_indicators_parity.py   # engine against pandas (needs numpy and pandas)
-npm run test:parity                              # JS engine against the Python engine
-npm test                                         # unit tests, DSR and i18n checks
+python3 python/tests/test_indicators_parity.py   # Python engine against pandas (needs numpy and pandas)
+npm test                                         # unit tests + consistency checks (languages, JS vs Python engine)
 ```
