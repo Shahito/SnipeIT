@@ -8,12 +8,9 @@
     "sync": "browser-sync start --proxy 'localhost:5100' --files 'public/css/**/*.css, *.html, public/js/**/*.js' --port 5101",
     "dev": "concurrently \"npm:server\" \"npm:sync\"",
     "start": "node app.js",
-    "test": "node --test \"test/unit/*.test.js\" && npm run test:dsr && npm run test:i18n",
-    "test:parity": "node test/indicatorParity.test.js",
-    "test:dsr": "node test/deflatedSharpe.test.js",
-    "test:i18n-sync": "node test/i18nLocalesSync.test.js",
-    "test:i18n-keys": "node test/i18nKeysUsage.test.js",
-    "test:i18n": "npm run test:i18n-sync && npm run test:i18n-keys"
+    "test": "node --test \"test/**/*.test.js\"",
+    "test:unit": "node --test \"test/unit/*.test.js\"",
+    "test:consistency": "node --test \"test/consistency/*.test.js\""
   },
   "dependencies": {
     "@prisma/client": "^6.19.2",

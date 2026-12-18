@@ -155,8 +155,10 @@ The `Release worker` workflow checks that the tag matches `__version__`, builds 
 ### Tests
 
 ```bash
-npm test                # unit tests, DSR and i18n checks
-npm run test:parity     # JS vs Python indicator parity (needs python3 on the PATH)
+npm test                    # everything: unit tests and consistency checks
+npm run test:unit           # unit tests only
+npm run test:consistency    # languages in sync, JS and Python indicators agree
+                            # (the indicator check is skipped when python3 is missing)
 ```
 
 ### Deployment notes

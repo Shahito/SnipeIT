@@ -380,7 +380,7 @@ module.exports = {
   columnName, extractNeeded, warmupCandles,
   computeColumns, mergeHtfColumn,
   // Individual indicator math, exported for direct testing (see
-  // test/indicatorParity.test.js) - computeColumns() above dispatches to
+  // test/consistency/indicatorParity.test.js) - computeColumns() above dispatches to
   // exactly these same functions, so testing them directly is testing the
   // real code path, not a parallel copy of it.
   computeRSI, computeEMA, computeSMA, computeMACD, computeBollinger,

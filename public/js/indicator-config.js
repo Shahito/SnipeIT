@@ -52,8 +52,8 @@ const INDICATORS_WITH_SOURCES = ['EMA', 'SMA']
 
 const INDICATOR_SOURCES = ['VOLUME', 'HIGH', 'LOW', 'OPEN']
 
-// Default period per indicator, mirrors REGISTRY[x]["params"]["period"] in
-// indicators.py. Anything not listed here falls back to 14
+// Default period per indicator, must equal the Python default (make_indicator in
+// snipeit_engine/engine/indicators.py) and the JS REGISTRY. Anything not listed here falls back to 14
 const INDICATOR_DEFAULT_PERIOD = {
   RSI: 14,
   EMA: 20,
